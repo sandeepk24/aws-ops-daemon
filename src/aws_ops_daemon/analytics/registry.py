@@ -1,12 +1,14 @@
 """Analytics registry."""
 
 from aws_ops_daemon.analytics.base import AnalyticsEngine, StubAnalyticsEngine
+from aws_ops_daemon.analytics.bedrock_finops import BedrockFinOpsAnalyticsEngine
+from aws_ops_daemon.config.models import AppConfig
 
 
-def build_analytics_registry() -> dict[str, AnalyticsEngine]:
-    """Build the analytics engine registry with explicit stubs."""
+def build_analytics_registry(config: AppConfig | None = None) -> dict[str, AnalyticsEngine]:
+    """Build the analytics engine registry."""
     return {
-        "bedrock_finops": StubAnalyticsEngine("bedrock_finops"),
+        "bedrock_finops": BedrockFinOpsAnalyticsEngine(config=config),
         "agentops": StubAnalyticsEngine("agentops"),
         "prompt_analytics": StubAnalyticsEngine("prompt_analytics"),
         "rag_optimization": StubAnalyticsEngine("rag_optimization"),

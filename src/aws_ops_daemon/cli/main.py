@@ -8,15 +8,25 @@ from typing import Annotated
 import typer
 import uvicorn
 
+from aws_ops_daemon.analytics import build_analytics_registry
+from aws_ops_daemon.analytics.base import AnalyticsRequest
 from aws_ops_daemon.api import create_app
-from aws_ops_daemon.collectors import CollectionWindow
+from aws_ops_daemon.aws.session import SessionTarget
+from aws_ops_daemon.collectors import CollectionWindow, build_collector_registry
+from aws_ops_daemon.collectors.base import CollectorRunRequest
 from aws_ops_daemon.config import AppConfig, load_config
 from aws_ops_daemon.db import SqliteRepository
 from aws_ops_daemon.di import ApplicationContainer
+from aws_ops_daemon.finops.api_catalog import validate_finops_api_catalog
+from aws_ops_daemon.finops.iam_policy import write_finops_least_privilege_policy
+from aws_ops_daemon.finops.repository import FinOpsRepository
+from aws_ops_daemon.finops.service import BedrockFinOpsService
 from aws_ops_daemon.inventory.api_catalog import validate_inventory_api_catalog
 from aws_ops_daemon.inventory.iam_policy import write_least_privilege_policy
 from aws_ops_daemon.inventory.orchestrator import InventoryDiscoveryService
 from aws_ops_daemon.inventory.repository import InventoryRepository
+from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.schemas.common import MissingDataEnvelope, MissingDataState
 
 app = typer.Typer(help="AWS Ops Daemon command line interface.")
 ConfigPathOption = Annotated[Path, typer.Option("--config", exists=True, file_okay=True, dir_okay=False)]
@@ -33,6 +43,7 @@ def _initialize_database(config: AppConfig) -> None:
     repository = SqliteRepository(database_path=config.storage.sqlite_path)
     repository.initialize()
     InventoryRepository(config.storage.sqlite_path).initialize()
+    FinOpsRepository(config.storage.sqlite_path).initialize()
 
 
 @app.command("validate-config")
@@ -41,7 +52,9 @@ def validate_config(config_path: ConfigPathOption = Path("config.yaml")) -> None
     config = load_config(config_path)
     typer.echo(
         f"valid config: app={config.app.name} accounts={len(config.aws.accounts)} "
-        f"read_only={config.app.read_only} allow_llm_invocations={config.app.allow_llm_invocations}"
+        f"read_only={config.app.read_only} allow_llm_invocations={config.app.allow_llm_invocations} "
+        f"finops_ce={config.finops.cost_explorer_enabled} "
+        f"finops_cur={config.finops.cur_athena.enabled}"
     )
 
 
@@ -58,22 +71,29 @@ def serve(config_path: ConfigPathOption = Path("config.yaml")) -> None:
 def collect(
     config_path: ConfigPathOption = Path("config.yaml"),
     dry_run: bool = typer.Option(True, "--dry-run/--execute"),
+    lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Describe the collection plan without executing collectors."""
+    """Run a lens collector. Bedrock FinOps supports --execute; other lenses remain stubs."""
     container = _build_container(config_path)
     window = CollectionWindow.from_lookback_hours(container.config.aws.collection.default_lookback_hours)
-    enabled_targets = [
-        (account.name, region)
-        for account in container.config.aws.accounts
-        if account.enabled
-        for region in account.regions
-    ]
-    if not dry_run:
-        raise typer.BadParameter("collector execution is not implemented in this scaffold; use --dry-run")
-    typer.echo(
-        f"dry-run collection stub for {len(enabled_targets)} targets "
-        f"from {window.start_time.isoformat()} to {window.end_time.isoformat()}"
+    registry = build_collector_registry(container.config)
+    collector = registry.get(lens)
+    if collector is None:
+        raise typer.BadParameter(f"unknown lens: {lens}")
+    account = next(account for account in container.config.aws.accounts if account.enabled)
+    request = CollectorRunRequest(
+        target=SessionTarget(account=account, region=container.config.aws.default_region),
+        window=window,
+        dry_run=dry_run,
     )
+    if dry_run:
+        typer.echo(
+            f"dry-run collection for lens={lens} "
+            f"from {window.start_time.isoformat()} to {window.end_time.isoformat()}"
+        )
+        return
+    envelope = collector.collect(request)
+    typer.echo(f"collected lens={lens} state={envelope.state.value} reason={envelope.reason}")
 
 
 @app.command("discover-inventory")
@@ -109,11 +129,55 @@ def generate_inventory_policy(
     typer.echo(f"wrote least-privilege inventory policy to {path}")
 
 
-@app.command("analyze")
-def analyze(config_path: ConfigPathOption = Path("config.yaml")) -> None:
-    """Describe the analytics plan without executing analytics engines."""
-    config = load_config(config_path)
-    enabled_lenses = [lens for lens, enabled in config.features.model_dump().items() if enabled]
+@app.command("analyze-finops")
+def analyze_finops(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    persist: bool = typer.Option(True, "--persist/--no-persist"),
+) -> None:
+    """Run Bedrock FinOps cost analytics (Cost Explorer / CUR / Pricing)."""
+    container = _build_container(config_path)
+    service = BedrockFinOpsService(config=container.config, session_factory=container.session_factory)
+    snapshot = service.analyze(persist=persist)
     typer.echo(
-        "analysis stub only; enabled lenses: " + ", ".join(sorted(enabled_lenses))
+        "finops snapshot "
+        f"id={snapshot.snapshot_id} state={snapshot.state.value} "
+        f"lines={len(snapshot.line_items)} anomalies={len(snapshot.anomalies)} "
+        f"actual_usd={snapshot.metrics.get('actual_total_usd', 0.0):.4f}"
     )
+
+
+@app.command("generate-finops-policy")
+def generate_finops_policy(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    output: Path = typer.Option(Path("policies/aws-ops-daemon-finops-readonly.json"), "--output"),
+) -> None:
+    """Generate a least-privilege IAM policy for Bedrock FinOps APIs."""
+    config = load_config(config_path)
+    validate_finops_api_catalog()
+    role_arns = [account.role_arn for account in config.aws.accounts]
+    path = write_finops_least_privilege_policy(output, role_arns=role_arns)
+    typer.echo(f"wrote least-privilege FinOps policy to {path}")
+
+
+@app.command("analyze")
+def analyze(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    lens: str = typer.Option("bedrock_finops", "--lens"),
+) -> None:
+    """Run analytics for a lens (Bedrock FinOps is implemented)."""
+    container = _build_container(config_path)
+    registry = build_analytics_registry(container.config)
+    engine = registry.get(lens)
+    if engine is None:
+        raise typer.BadParameter(f"unknown lens: {lens}")
+    result = engine.analyze(
+        AnalyticsRequest(
+            lens=lens,
+            dataset=MissingDataEnvelope(state=MissingDataState.AVAILABLE, reason="cli analyze"),
+            metadata={},
+        )
+    )
+    recommendations = build_recommendation_registry()[lens].evaluate(result)
+    typer.echo(f"analytics lens={lens} state={result.data_state.state.value} summary={result.summary}")
+    typer.echo(f"metrics={result.metrics}")
+    typer.echo(f"recommendations={len(recommendations)}")

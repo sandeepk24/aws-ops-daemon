@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from aws_ops_daemon.analytics import build_analytics_registry
 from aws_ops_daemon.api.schemas import (
     ConfigStatusResponse,
+    FinOpsSummaryResponse,
     HealthResponse,
     InventorySummaryResponse,
     LensStatusItem,
@@ -14,8 +15,12 @@ from aws_ops_daemon.api.schemas import (
 )
 from aws_ops_daemon.collectors import build_collector_registry
 from aws_ops_daemon.di import ApplicationContainer
+from aws_ops_daemon.finops.repository import FinOpsRepository
 from aws_ops_daemon.inventory.repository import InventoryRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.recommendations.base import StubRecommendationRule
+from aws_ops_daemon.analytics.base import StubAnalyticsEngine
+from aws_ops_daemon.collectors.base import StubCollector
 
 
 def create_app(container: ApplicationContainer) -> FastAPI:
@@ -38,21 +43,25 @@ def create_app(container: ApplicationContainer) -> FastAPI:
 
     @app.get("/status", response_model=StatusResponse)
     def status() -> StatusResponse:
-        collector_registry = build_collector_registry()
-        analytics_registry = build_analytics_registry()
+        collector_registry = build_collector_registry(container.config)
+        analytics_registry = build_analytics_registry(container.config)
         recommendation_registry = build_recommendation_registry()
 
-        lenses = [
-            LensStatusItem(
-                lens=lens,
-                collector_stub=True,
-                analytics_stub=True,
-                recommendation_stub=True,
+        lenses = []
+        for lens in sorted(
+            set(collector_registry) | set(analytics_registry) | set(recommendation_registry)
+        ):
+            collector = collector_registry.get(lens)
+            analytics = analytics_registry.get(lens)
+            recommendation = recommendation_registry.get(lens)
+            lenses.append(
+                LensStatusItem(
+                    lens=lens,
+                    collector_stub=isinstance(collector, StubCollector),
+                    analytics_stub=isinstance(analytics, StubAnalyticsEngine),
+                    recommendation_stub=isinstance(recommendation, StubRecommendationRule),
+                )
             )
-            for lens in sorted(
-                set(collector_registry) | set(analytics_registry) | set(recommendation_registry)
-            )
-        ]
         return StatusResponse(lenses=lenses)
 
     @app.get("/inventory/latest", response_model=InventorySummaryResponse)
@@ -67,6 +76,21 @@ def create_app(container: ApplicationContainer) -> FastAPI:
             created_at=str(latest["created_at"]),
             state=str(latest["state"]),
             summary=latest["summary"] if isinstance(latest["summary"], dict) else None,
+        )
+
+    @app.get("/finops/latest", response_model=FinOpsSummaryResponse)
+    def finops_latest() -> FinOpsSummaryResponse:
+        repository = FinOpsRepository(container.config.storage.sqlite_path)
+        repository.initialize()
+        latest = repository.latest_summary()
+        if latest is None:
+            return FinOpsSummaryResponse(message="No FinOps snapshots have been persisted yet.")
+        return FinOpsSummaryResponse(
+            snapshot_id=str(latest["snapshot_id"]),
+            created_at=str(latest["created_at"]),
+            state=str(latest["state"]),
+            summary=str(latest["summary"]),
+            metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
         )
 
     return app

@@ -1,12 +1,13 @@
 """Recommendation registry."""
 
 from aws_ops_daemon.recommendations.base import RecommendationRule, StubRecommendationRule
+from aws_ops_daemon.recommendations.bedrock_finops import BedrockFinOpsRecommendationRule
 
 
 def build_recommendation_registry() -> dict[str, RecommendationRule]:
-    """Build the recommendation rule registry with explicit stubs."""
+    """Build the recommendation rule registry."""
     return {
-        "bedrock_finops": StubRecommendationRule("bedrock_finops"),
+        "bedrock_finops": BedrockFinOpsRecommendationRule(),
         "agentops": StubRecommendationRule("agentops"),
         "prompt_analytics": StubRecommendationRule("prompt_analytics"),
         "rag_optimization": StubRecommendationRule("rag_optimization"),

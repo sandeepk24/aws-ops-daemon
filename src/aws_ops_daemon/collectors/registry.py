@@ -6,15 +6,13 @@ from aws_ops_daemon.collectors.bedrock_finops import BedrockFinOpsCollector
 from aws_ops_daemon.collectors.latency import LatencyAnalysisCollector
 from aws_ops_daemon.collectors.prompts import PromptAnalyticsCollector
 from aws_ops_daemon.collectors.rag import RagOptimizationCollector
+from aws_ops_daemon.config.models import AppConfig
 
 
-def build_collector_registry() -> dict[str, Collector]:
-    """Build the static collector registry.
-
-    The returned objects are stubs only and must not be treated as implemented collectors.
-    """
+def build_collector_registry(config: AppConfig | None = None) -> dict[str, Collector]:
+    """Build the collector registry."""
     return {
-        "bedrock_finops": BedrockFinOpsCollector(),
+        "bedrock_finops": BedrockFinOpsCollector(config=config),
         "agentops": AgentOpsCollector(),
         "prompt_analytics": PromptAnalyticsCollector(),
         "rag_optimization": RagOptimizationCollector(),
