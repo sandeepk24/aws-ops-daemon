@@ -23,6 +23,12 @@ services:
       - ai_lens_data:/data
     command: ["ai-lens", "serve", "--config", "/config/config.yaml"]
     # Prefer the build-server IAM instance/role. Do not bake static keys into the image.
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Writable data volume remains mounted at /data.
 
   ai-lens-collect:
     image: aws-ai-lens:local
@@ -34,6 +40,11 @@ services:
       - ../config.yaml:/config/config.yaml:ro
       - ai_lens_data:/data
     command: ["ai-lens", "collect", "--config", "/config/config.yaml"]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
 
   ai-lens-report-daily:
     image: aws-ai-lens:local
@@ -50,6 +61,11 @@ services:
         "--type",
         "daily-anomaly",
       ]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
 
   ai-lens-report-weekly:
     image: aws-ai-lens:local
@@ -66,6 +82,11 @@ services:
         "--type",
         "weekly-optimization",
       ]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
 
 volumes:
   ai_lens_data:

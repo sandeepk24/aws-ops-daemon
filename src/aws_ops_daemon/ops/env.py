@@ -70,4 +70,18 @@ def validate_environment(config: AppConfig, *, environ: dict[str, str] | None = 
         result.ok = False
         result.errors.append("no enabled AWS accounts in config")
 
+    missing_external = [
+        a.name for a in config.aws.accounts if a.enabled and not a.external_id
+    ]
+    if missing_external:
+        msg = (
+            "enabled accounts missing external_id for AssumeRole isolation: "
+            + ", ".join(missing_external)
+        )
+        if config.ops.require_external_id_on_assume_role:
+            result.ok = False
+            result.errors.append(msg)
+        else:
+            result.warnings.append(msg + " (recommended for cross-account isolation)")
+
     return result
