@@ -53,28 +53,54 @@ Designed to compare end-to-end latency, model latency, retrieval latency, and re
 - Recommendation rules never invoke AWS APIs directly.
 - The API layer reads service outputs and repository abstractions only.
 
+## Inventory Discovery
+
+The `inventory` package performs **read-only** multi-account / multi-region discovery:
+
+1. Resolve enabled account/region targets from config.
+2. Assume each role with STS using the host credential chain (no static keys).
+3. Discover Bedrock models, inference profiles, provisioned throughput, agents, AgentCore resources, Knowledge Bases, vector stores, associated S3 prefixes, invocation logging, tags, and model capabilities.
+4. Build a dependency graph that labels every edge as `confirmed` (API-backed) or `inferred` (heuristic, e.g. shared `Application` tags).
+5. Persist a timestamped snapshot to SQLite (`inventory_snapshots`, `inventory_resources`, `inventory_edges`, `inventory_target_results`).
+
+Operational controls:
+
+- Pagination via botocore paginators / `nextToken`
+- Bounded concurrency from `aws.collection.max_parallel_*`
+- Adaptive retries on inventory clients
+- Credential refresh before STS session expiry
+- Regional availability detection (`available`, `unavailable`, `access_denied`, `unknown`)
+- Partial-failure envelopes using `MissingDataState`
+
+CLI:
+
+- `aws-ops-daemon discover-inventory --config config.yaml`
+- `aws-ops-daemon generate-inventory-policy --config config.yaml`
+
+Least-privilege IAM policy is generated from the validated API catalog in `inventory/api_catalog.py` and checked against installed botocore service models. Mutating APIs are rejected.
+
 ## AWS Service Expectations
 
-This scaffold targets read-oriented integrations for:
+Read-oriented integrations:
 
-- Amazon Bedrock control-plane and runtime metadata
-- Amazon CloudWatch metrics and dashboards
-- AWS Cost Explorer reporting
-- AWS CloudTrail audit events
+- Amazon Bedrock / Bedrock Agent / AgentCore control-plane inventory
+- OpenSearch Serverless and S3 Vectors metadata for RAG stores
+- Associated S3 bucket/prefix references from Knowledge Base data sources
+- Amazon CloudWatch metrics and dashboards (lens collectors; future)
+- AWS Cost Explorer reporting (FinOps collector; future)
+- AWS CloudTrail audit events (future)
 - AWS STS role assumption
 
-## Verified boto3 Service Models
+## Verified boto3 Service Models (inventory allowlist)
 
-The local development environment was verified against installed botocore service models. The scaffold does not call these APIs yet, but the following service identifiers and representative operations are available for future collector implementations:
+Inventory discovery validates and uses these installed botocore services/operations (non-exhaustive labels):
 
-- `bedrock`: model and governance control plane such as `ListFoundationModels`, `ListInferenceProfiles`, `GetProvisionedModelThroughput`, `GetCustomModel`, and guardrail-related operations
-- `bedrock-runtime`: inference and token accounting surface such as `Converse`, `ConverseStream`, `CountTokens`, `InvokeModel`, `InvokeModelWithResponseStream`, and `ListAsyncInvokes`
-- `bedrock-agent`: agent, prompt, knowledge-base, and flow control plane such as `CreateAgent`, `CreatePrompt`, `CreateKnowledgeBase`, and related `Get*` or `List*` operations
-- `bedrock-agent-runtime`: execution telemetry and retrieval runtime such as `GetInvocationStep`, `GetSession`, `Retrieve`, `RetrieveAndGenerate`, and flow execution retrieval operations
-- `cloudwatch`: metrics and alarm surfaces such as `GetMetricData`, `GetMetricStatistics`, `ListMetrics`, `DescribeAlarms`, and dashboard inspection operations
-- `logs`: CloudWatch Logs search and analytics surfaces such as `DescribeLogGroups`, `FilterLogEvents`, `GetLogEvents`, `StartQuery`, and `GetQueryResults`
-- `ce`: Cost Explorer reporting surfaces such as `GetCostAndUsage`, `GetCostAndUsageWithResources`, `GetUsageForecast`, `GetDimensionValues`, and anomaly-related reads
-- `cloudtrail`: audit inspection surfaces such as `LookupEvents`, `ListTrails`, `DescribeTrails`, `GetEventDataStore`, and query-status reads
-- `sts`: role assumption surface such as `AssumeRole` and caller identity inspection via `GetCallerIdentity`
+- `sts`: `AssumeRole`, `GetCallerIdentity`
+- `bedrock`: `ListFoundationModels`, `ListCustomModels`, `ListInferenceProfiles`, `GetInferenceProfile`, `ListProvisionedModelThroughputs`, `GetModelInvocationLoggingConfiguration`, `ListTagsForResource`
+- `bedrock-agent`: `ListAgents`, `GetAgent`, `ListAgentAliases`, `ListAgentVersions`, `ListAgentKnowledgeBases`, `ListKnowledgeBases`, `GetKnowledgeBase`, `ListDataSources`, `GetDataSource`, `ListTagsForResource`
+- `bedrock-agentcore-control`: `ListAgentRuntimes`, `GetAgentRuntime`, `ListGateways`, `GetGateway`, `ListMemories`, `GetMemory`, `ListTagsForResource`
+- `opensearchserverless`: `ListCollections`, `BatchGetCollection`, `ListTagsForResource`
+- `s3vectors`: `ListVectorBuckets`
+- `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
 
-Collector implementations are intentionally absent in this scaffold. The verified service model list exists to keep future collector work aligned with the currently installed boto3 and botocore inventory while preserving stable contracts in the rest of the platform.
+Lens collectors (`collectors/*`) remain stubs for FinOps / AgentOps / prompt / RAG / latency analytics and must not perform writes or LLM invocations by default.

@@ -16,9 +16,18 @@ The application is designed to use the build host's AWS credential chain, includ
 - EC2 or ECS task roles
 - STS `AssumeRole` into target accounts
 
+## Inventory Discovery Safety
+
+- Inventory discovery is read-only and blocked when `app.read_only` is false via `ensure_read_only`.
+- Discoverers call only APIs listed in `inventory/api_catalog.py`. That catalog is validated against installed botocore service models and rejects mutating operation names.
+- `ReadOnlyClientProxy` enforces the allowlist at call time.
+- Generate and review `policies/aws-ops-daemon-inventory-readonly.json` with `aws-ops-daemon generate-inventory-policy` before attaching roles in AWS accounts.
+- Associated S3 access is limited to `s3:GetBucketTagging` for buckets referenced by Knowledge Base data sources. Inventory does not list every bucket in an account.
+- Temporary STS credentials are refreshed before expiry; static keys are never stored in config.
+
 ## Write Safety
 
-Any future feature that performs a write operation must pass through an explicit feature gate and read-only guard. Collector stubs in this scaffold do not execute any AWS operations.
+Any future feature that performs a write operation must pass through an explicit feature gate and read-only guard. Lens collector stubs do not execute AWS operations. Inventory discovery never creates, updates, deletes, tags, or invokes models.
 
 ## Sensitive Data Handling
 

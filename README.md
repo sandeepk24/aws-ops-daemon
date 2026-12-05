@@ -38,7 +38,11 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
    `python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
 3. Validate the config:
    `aws-ops-daemon validate-config --config config.yaml`
-4. Start the API:
+4. Generate the least-privilege inventory IAM policy:
+   `aws-ops-daemon generate-inventory-policy --config config.yaml`
+5. Discover inventory across configured accounts/regions (read-only):
+   `aws-ops-daemon discover-inventory --config config.yaml`
+6. Start the API:
    `aws-ops-daemon serve --config config.yaml`
 
 For the frontend:
@@ -47,9 +51,22 @@ For the frontend:
 2. `npm install`
 3. `npm run dev`
 
+## Inventory Module
+
+`discover-inventory` walks every enabled account/region via STS AssumeRole and collects:
+
+- Bedrock foundation/custom models, inference profiles, provisioned throughput
+- Bedrock Agents (aliases/versions) and AgentCore runtimes/gateways/memories
+- Knowledge Bases, data sources, embedding models, OpenSearch Serverless / other vector stores
+- Associated S3 buckets/prefixes and model invocation logging configuration
+- Resource tags and model capability metadata
+
+It builds a dependency graph with **confirmed** vs **inferred** edges and stores timestamped snapshots in SQLite. AWS resources are never modified.
+
 ## Operational Guarantees
 
 - `config.yaml` is local-only and gitignored.
 - Static keys such as `AWS_ACCESS_KEY_ID` are forbidden in config files.
 - AWS auth is expected to come from the host credential chain plus optional STS `AssumeRole`.
-- Collectors, analytics, and recommendation execution paths are scaffolded, but collectors remain stubs only in this repository version.
+- Inventory discovery is read-only and gated by `app.read_only`.
+- Lens collectors remain stubs for analytics-oriented collection.

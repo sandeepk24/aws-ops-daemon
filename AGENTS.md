@@ -2,18 +2,21 @@
 
 ## Purpose
 
-This repository hosts a scaffold for `aws-ops-daemon`, an AWS AI Lens platform with modular collectors, analytics, recommendations, API, CLI, and frontend layers.
+This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inventory discovery, collectors, analytics, recommendations, API, CLI, and frontend layers.
 
 ## Guardrails
 
-- Keep collectors read-only unless an explicit future requirement introduces safe write paths.
+- Keep collectors and inventory discovery read-only unless an explicit future requirement introduces safe write paths.
 - Never add static AWS credential fields to config models or examples.
 - Prefer typed interfaces over dictionary-based data passing.
 - Preserve explicit missing-data states instead of implicit `None` fallbacks.
 - Keep Bedrock and other AI invocations behind explicit feature flags.
+- Inventory API calls must be registered in `inventory/api_catalog.py` and validated against botocore before use.
+- Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 
 ## Working Conventions
 
 - Add tests for new core logic and validation behavior.
-- Keep AWS-facing code behind service abstractions.
-- Treat collector implementations as separate from collector contracts and registries.
+- Keep AWS-facing code behind service abstractions (`aws/`, `inventory/`).
+- Treat lens collector implementations as separate from inventory discovery.
+- Persist inventory as timestamped SQLite snapshots; never mutate AWS resources from this codebase.
