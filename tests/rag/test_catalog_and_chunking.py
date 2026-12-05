@@ -30,9 +30,14 @@ def test_retrieve_requires_explicit_authorization() -> None:
 
 def test_rag_policy_denies_ingest_and_generate() -> None:
     policy = generate_rag_least_privilege_policy(include_retrieve=False)
-    deny = next(s for s in policy["Statement"] if s["Sid"] == "AwsOpsDaemonRagDenyMutatingAndGenerate")
-    assert "bedrock:StartIngestionJob" in deny["Action"]
-    assert "bedrock:RetrieveAndGenerate" in deny["Action"]
+    deny_actions = {
+        action
+        for stmt in policy["Statement"]
+        if stmt.get("Effect") == "Deny"
+        for action in stmt.get("Action", [])
+    }
+    assert "bedrock:StartIngestionJob" in deny_actions or "bedrock-agent:StartIngestionJob" in deny_actions
+    assert "bedrock:RetrieveAndGenerate" in deny_actions
     actions = next(s for s in policy["Statement"] if s["Sid"] == "AwsOpsDaemonRagReads")["Action"]
     assert "bedrock:Retrieve" not in actions
 

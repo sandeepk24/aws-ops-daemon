@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from aws_ops_daemon.agentops.api_catalog import validate_agentops_api_catalog
+from aws_ops_daemon.security.iam_denies import READ_ONLY_DENY_STATEMENT
 
 
 def generate_agentops_least_privilege_policy(
@@ -21,36 +22,22 @@ def generate_agentops_least_privilege_policy(
             if not (entry.service == "sts" and entry.operation == "AssumeRole")
         }
     )
-    return {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "AwsOpsDaemonAgentOpsReads",
-                "Effect": "Allow",
-                "Action": actions,
-                "Resource": "*",
-            },
-            {
-                "Sid": "AwsOpsDaemonAgentOpsAssumeRoles",
-                "Effect": "Allow",
-                "Action": ["sts:AssumeRole"],
-                "Resource": role_arns or ["arn:aws:iam::*:role/aws-ops-daemon-readonly"],
-            },
-            {
-                "Sid": "AwsOpsDaemonAgentOpsDenyMutations",
-                "Effect": "Deny",
-                "Action": [
-                    "bedrock-agentcore:InvokeAgentRuntime",
-                    "bedrock-agentcore:StopRuntimeSession",
-                    "bedrock:InvokeModel",
-                    "bedrock:InvokeModelWithResponseStream",
-                    "bedrock:Converse",
-                    "bedrock:ConverseStream",
-                ],
-                "Resource": "*",
-            },
-        ],
-    }
+    statements: list[dict[str, Any]] = [
+        {
+            "Sid": "AwsOpsDaemonAgentOpsReads",
+            "Effect": "Allow",
+            "Action": actions,
+            "Resource": "*",
+        },
+        {
+            "Sid": "AwsOpsDaemonAgentOpsAssumeRoles",
+            "Effect": "Allow",
+            "Action": ["sts:AssumeRole"],
+            "Resource": role_arns or ["arn:aws:iam::*:role/aws-ops-daemon-readonly"],
+        },
+        READ_ONLY_DENY_STATEMENT(sid="AwsOpsDaemonAgentOpsDenyMutations"),
+    ]
+    return {"Version": "2012-10-17", "Statement": statements}
 
 
 def write_agentops_least_privilege_policy(

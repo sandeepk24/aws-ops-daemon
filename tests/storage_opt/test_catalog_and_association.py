@@ -33,8 +33,13 @@ def test_source_document_download_gated() -> None:
 
 def test_policy_denies_mutations() -> None:
     policy = generate_storage_opt_least_privilege_policy()
-    deny = next(s for s in policy["Statement"] if s["Sid"] == "AwsOpsDaemonStorageOptDenyMutations")
-    assert "s3:DeleteObject" in deny["Action"]
+    deny_actions = {
+        action
+        for stmt in policy["Statement"]
+        if stmt.get("Effect") == "Deny"
+        for action in stmt.get("Action", [])
+    }
+    assert "s3:DeleteObject" in deny_actions
     assert Path("policies/aws-ops-daemon-storage-opt-readonly.json").exists()
 
 

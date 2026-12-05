@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from aws_ops_daemon.security.iam_denies import READ_ONLY_DENY_STATEMENT
+
 from aws_ops_daemon.config.models import PromptAnalyticsSettings
 from aws_ops_daemon.prompts.api_catalog import validate_prompts_api_catalog
 
@@ -77,6 +79,7 @@ def generate_prompts_least_privilege_policy(
             }
         )
 
+    statements.append(READ_ONLY_DENY_STATEMENT())
     return {"Version": "2012-10-17", "Statement": statements}
 
 

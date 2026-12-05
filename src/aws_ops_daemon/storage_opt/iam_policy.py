@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from aws_ops_daemon.security.iam_denies import READ_ONLY_DENY_STATEMENT
 from aws_ops_daemon.storage_opt.api_catalog import validate_storage_opt_api_catalog
 
 
@@ -41,16 +42,14 @@ def generate_storage_opt_least_privilege_policy(
             "Action": ["sts:AssumeRole"],
             "Resource": role_arns or ["arn:aws:iam::*:role/aws-ops-daemon-readonly"],
         },
+        READ_ONLY_DENY_STATEMENT(sid="AwsOpsDaemonStorageOptDenyMutationsAndModelInvoke"),
         {
-            "Sid": "AwsOpsDaemonStorageOptDenyMutations",
+            "Sid": "AwsOpsDaemonStorageOptDenyStorageMutations",
             "Effect": "Deny",
             "Action": [
-                "s3:DeleteObject",
-                "s3:DeleteObjectVersion",
                 "s3:PutLifecycleConfiguration",
                 "s3:PutBucketVersioning",
                 "s3:AbortMultipartUpload",
-                "s3:PutObject",
                 "aoss:DeleteCollection",
                 "aoss:UpdateCollection",
                 "es:DeleteDomain",

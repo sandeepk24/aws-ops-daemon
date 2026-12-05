@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from aws_ops_daemon.security.iam_denies import READ_ONLY_DENY_STATEMENT
+
 from aws_ops_daemon.inventory.api_catalog import validate_inventory_api_catalog
 
 
@@ -38,6 +40,7 @@ def generate_least_privilege_policy(
             }
         )
 
+    statements.append(READ_ONLY_DENY_STATEMENT())
     return {
         "Version": "2012-10-17",
         "Statement": statements,

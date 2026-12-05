@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from aws_ops_daemon.rag.api_catalog import validate_rag_api_catalog
+from aws_ops_daemon.security.iam_denies import READ_ONLY_DENY_STATEMENT
 
 
 def generate_rag_least_privilege_policy(
@@ -37,16 +38,16 @@ def generate_rag_least_privilege_policy(
             "Resource": role_arns or ["arn:aws:iam::*:role/aws-ops-daemon-readonly"],
         },
     ]
+    statements.append(READ_ONLY_DENY_STATEMENT(sid="AwsOpsDaemonRagDenyMutationsAndModelInvoke"))
     if not include_retrieve:
         statements.append(
             {
-                "Sid": "AwsOpsDaemonRagDenyMutatingAndGenerate",
+                "Sid": "AwsOpsDaemonRagDenyIngestAndGenerate",
                 "Effect": "Deny",
                 "Action": [
                     "bedrock:StartIngestionJob",
                     "bedrock:IngestKnowledgeBaseDocuments",
-                    "bedrock:RetrieveAndGenerate",
-                    "bedrock:RetrieveAndGenerateStream",
+                    "bedrock-agent:StartIngestionJob",
                 ],
                 "Resource": "*",
             }
