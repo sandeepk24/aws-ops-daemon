@@ -63,4 +63,18 @@ This scaffold targets read-oriented integrations for:
 - AWS CloudTrail audit events
 - AWS STS role assumption
 
-Collector implementations are intentionally absent in this scaffold. Service-model validation is documented as part of future implementation work, and the project keeps the expected integrations explicit so later collectors can be implemented behind stable interfaces.
+## Verified boto3 Service Models
+
+The local development environment was verified against installed botocore service models. The scaffold does not call these APIs yet, but the following service identifiers and representative operations are available for future collector implementations:
+
+- `bedrock`: model and governance control plane such as `ListFoundationModels`, `ListInferenceProfiles`, `GetProvisionedModelThroughput`, `GetCustomModel`, and guardrail-related operations
+- `bedrock-runtime`: inference and token accounting surface such as `Converse`, `ConverseStream`, `CountTokens`, `InvokeModel`, `InvokeModelWithResponseStream`, and `ListAsyncInvokes`
+- `bedrock-agent`: agent, prompt, knowledge-base, and flow control plane such as `CreateAgent`, `CreatePrompt`, `CreateKnowledgeBase`, and related `Get*` or `List*` operations
+- `bedrock-agent-runtime`: execution telemetry and retrieval runtime such as `GetInvocationStep`, `GetSession`, `Retrieve`, `RetrieveAndGenerate`, and flow execution retrieval operations
+- `cloudwatch`: metrics and alarm surfaces such as `GetMetricData`, `GetMetricStatistics`, `ListMetrics`, `DescribeAlarms`, and dashboard inspection operations
+- `logs`: CloudWatch Logs search and analytics surfaces such as `DescribeLogGroups`, `FilterLogEvents`, `GetLogEvents`, `StartQuery`, and `GetQueryResults`
+- `ce`: Cost Explorer reporting surfaces such as `GetCostAndUsage`, `GetCostAndUsageWithResources`, `GetUsageForecast`, `GetDimensionValues`, and anomaly-related reads
+- `cloudtrail`: audit inspection surfaces such as `LookupEvents`, `ListTrails`, `DescribeTrails`, `GetEventDataStore`, and query-status reads
+- `sts`: role assumption surface such as `AssumeRole` and caller identity inspection via `GetCallerIdentity`
+
+Collector implementations are intentionally absent in this scaffold. The verified service model list exists to keep future collector work aligned with the currently installed boto3 and botocore inventory while preserving stable contracts in the rest of the platform.

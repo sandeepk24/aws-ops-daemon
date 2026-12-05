@@ -29,3 +29,27 @@ aws-ops-daemon/
 ```
 
 Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY.md`.
+
+## Quickstart
+
+1. Create a local config from the example:
+   `cp config.example.yaml config.yaml`
+2. Create a virtual environment and install backend dependencies:
+   `python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
+3. Validate the config:
+   `aws-ops-daemon validate-config --config config.yaml`
+4. Start the API:
+   `aws-ops-daemon serve --config config.yaml`
+
+For the frontend:
+
+1. `cd frontend`
+2. `npm install`
+3. `npm run dev`
+
+## Operational Guarantees
+
+- `config.yaml` is local-only and gitignored.
+- Static keys such as `AWS_ACCESS_KEY_ID` are forbidden in config files.
+- AWS auth is expected to come from the host credential chain plus optional STS `AssumeRole`.
+- Collectors, analytics, and recommendation execution paths are scaffolded, but collectors remain stubs only in this repository version.
