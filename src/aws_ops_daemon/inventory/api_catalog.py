@@ -47,6 +47,8 @@ class ApiOperation:
     operation: str
     iam_action: str
     description: str
+    # Preview / regionally limited APIs soft-skip when absent from botocore.
+    optional: bool = False
 
 
 # Explicit allowlist synchronized with discoverer call sites.
@@ -150,7 +152,13 @@ INVENTORY_API_OPERATIONS: tuple[ApiOperation, ...] = (
         "aoss:ListTagsForResource",
         "Read OpenSearch Serverless tags",
     ),
-    ApiOperation("s3vectors", "ListVectorBuckets", "s3vectors:ListVectorBuckets", "List S3 Vectors buckets"),
+    ApiOperation(
+        "s3vectors",
+        "ListVectorBuckets",
+        "s3vectors:ListVectorBuckets",
+        "List S3 Vectors buckets",
+        True,
+    ),
     ApiOperation("s3", "GetBucketTagging", "s3:GetBucketTagging", "Read tags for associated S3 buckets"),
 )
 
@@ -162,28 +170,18 @@ def _is_mutating_operation(operation_name: str) -> bool:
 @lru_cache(maxsize=1)
 def validate_inventory_api_catalog() -> tuple[ApiOperation, ...]:
     """Validate that every catalogued operation exists and is non-mutating."""
-    session = botocore.session.get_session()
-    validated: list[ApiOperation] = []
-    errors: list[str] = []
+    from aws_ops_daemon.aws.catalog_validate import validate_botocore_operations
 
-    for entry in INVENTORY_API_OPERATIONS:
-        if _is_mutating_operation(entry.operation):
-            errors.append(f"{entry.service}.{entry.operation} looks mutating and is forbidden")
-            continue
-        try:
-            model = session.get_service_model(entry.service)
-        except Exception as exc:  # pragma: no cover - botocore service loader failures
-            errors.append(f"service model unavailable for {entry.service}: {exc}")
-            continue
-        if entry.operation not in model.operation_names:
-            errors.append(f"{entry.service}.{entry.operation} is not present in botocore")
-            continue
-        validated.append(entry)
-
+    validated, errors = validate_botocore_operations(
+        INVENTORY_API_OPERATIONS,
+        catalog_name="inventory",
+        session_factory=botocore.session.get_session,
+        is_mutating=_is_mutating_operation,
+    )
     if errors:
         joined = "; ".join(errors)
         raise ValueError(f"inventory API catalog validation failed: {joined}")
-    return tuple(validated)
+    return tuple(validated)  # type: ignore[return-value]
 
 
 def assert_operation_allowed(service: str, operation: str) -> ApiOperation:

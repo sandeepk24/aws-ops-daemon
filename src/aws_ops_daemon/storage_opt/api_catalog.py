@@ -29,6 +29,7 @@ class ApiOperation:
     operation: str
     iam_action: str
     description: str
+    optional: bool = False
 
 
 STORAGE_OPT_API_OPERATIONS: tuple[ApiOperation, ...] = (
@@ -107,7 +108,13 @@ STORAGE_OPT_API_OPERATIONS: tuple[ApiOperation, ...] = (
     ApiOperation("opensearch", "DescribeDomains", "es:DescribeDomain", "Batch describe OpenSearch domains"),
     ApiOperation("rds", "DescribeDBClusters", "rds:DescribeDBClusters", "Describe Aurora clusters for pgvector"),
     ApiOperation("rds", "DescribeDBInstances", "rds:DescribeDBInstances", "Describe RDS instances"),
-    ApiOperation("s3vectors", "ListVectorBuckets", "s3vectors:ListVectorBuckets", "List S3 Vectors buckets"),
+    ApiOperation(
+        "s3vectors",
+        "ListVectorBuckets",
+        "s3vectors:ListVectorBuckets",
+        "List S3 Vectors buckets",
+        True,
+    ),
     # Metrics
     ApiOperation("cloudwatch", "ListMetrics", "cloudwatch:ListMetrics", "Discover storage/vector metrics"),
     ApiOperation("cloudwatch", "GetMetricData", "cloudwatch:GetMetricData", "Collect utilization metrics"),
@@ -116,25 +123,17 @@ STORAGE_OPT_API_OPERATIONS: tuple[ApiOperation, ...] = (
 
 @lru_cache(maxsize=1)
 def validate_storage_opt_api_catalog() -> tuple[ApiOperation, ...]:
-    session = botocore.session.get_session()
-    validated: list[ApiOperation] = []
-    errors: list[str] = []
-    for entry in STORAGE_OPT_API_OPERATIONS:
-        if entry.operation.startswith(_MUTATING_PREFIXES):
-            errors.append(f"{entry.service}.{entry.operation} looks mutating")
-            continue
-        try:
-            model = session.get_service_model(entry.service)
-        except Exception as exc:  # pragma: no cover
-            errors.append(f"{entry.service}: {exc}")
-            continue
-        if entry.operation not in model.operation_names:
-            errors.append(f"{entry.service}.{entry.operation} missing from botocore")
-            continue
-        validated.append(entry)
+    from aws_ops_daemon.aws.catalog_validate import validate_botocore_operations
+
+    validated, errors = validate_botocore_operations(
+        STORAGE_OPT_API_OPERATIONS,
+        catalog_name="storage_opt",
+        session_factory=botocore.session.get_session,
+        is_mutating=lambda op: op.startswith(_MUTATING_PREFIXES),
+    )
     if errors:
         raise ValueError("storage optimization API catalog validation failed: " + "; ".join(errors))
-    return tuple(validated)
+    return tuple(validated)  # type: ignore[return-value]
 
 
 def assert_storage_opt_operation_allowed(service: str, operation: str) -> ApiOperation:

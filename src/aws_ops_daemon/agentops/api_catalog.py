@@ -28,41 +28,47 @@ class ApiOperation:
     operation: str
     iam_action: str
     description: str
+    optional: bool = False
 
 
 AGENTOPS_API_OPERATIONS: tuple[ApiOperation, ...] = (
     ApiOperation("sts", "AssumeRole", "sts:AssumeRole", "Assume AgentOps roles"),
     ApiOperation("sts", "GetCallerIdentity", "sts:GetCallerIdentity", "Validate caller identity"),
-    # AgentCore observability / control reads
+    # AgentCore observability / control reads (optional: soft-skip on older botocore)
     ApiOperation(
         "bedrock-agentcore-control",
         "ListAgentInsightStores",
         "bedrock-agentcore:ListAgentInsightStores",
         "List AgentCore insight stores",
+        True,
     ),
     ApiOperation(
         "bedrock-agentcore-control",
         "GetAgentInsightStore",
         "bedrock-agentcore:GetAgentInsightStore",
         "Describe AgentCore insight store",
+        True,
     ),
     ApiOperation(
         "bedrock-agentcore-control",
         "ListAgentRuntimes",
         "bedrock-agentcore:ListAgentRuntimes",
         "List AgentCore runtimes for attribution",
+        True,
     ),
     ApiOperation(
         "bedrock-agentcore",
         "ListAgentInsights",
         "bedrock-agentcore:ListAgentInsights",
         "List AgentCore observability insights",
+        True,
     ),
     ApiOperation(
         "bedrock-agentcore",
         "GetAgentInsight",
         "bedrock-agentcore:GetAgentInsight",
         "Read AgentCore insight details",
+        True,
     ),
     # Traces
     ApiOperation("xray", "GetTraceSummaries", "xray:GetTraceSummaries", "List agent execution traces"),
@@ -79,25 +85,17 @@ AGENTOPS_API_OPERATIONS: tuple[ApiOperation, ...] = (
 
 @lru_cache(maxsize=1)
 def validate_agentops_api_catalog() -> tuple[ApiOperation, ...]:
-    session = botocore.session.get_session()
-    validated: list[ApiOperation] = []
-    errors: list[str] = []
-    for entry in AGENTOPS_API_OPERATIONS:
-        if entry.operation.startswith(_MUTATING_PREFIXES):
-            errors.append(f"{entry.service}.{entry.operation} looks mutating")
-            continue
-        try:
-            model = session.get_service_model(entry.service)
-        except Exception as exc:  # pragma: no cover
-            errors.append(f"{entry.service}: {exc}")
-            continue
-        if entry.operation not in model.operation_names:
-            errors.append(f"{entry.service}.{entry.operation} missing from botocore")
-            continue
-        validated.append(entry)
+    from aws_ops_daemon.aws.catalog_validate import validate_botocore_operations
+
+    validated, errors = validate_botocore_operations(
+        AGENTOPS_API_OPERATIONS,
+        catalog_name="agentops",
+        session_factory=botocore.session.get_session,
+        is_mutating=lambda op: op.startswith(_MUTATING_PREFIXES),
+    )
     if errors:
         raise ValueError("agentops API catalog validation failed: " + "; ".join(errors))
-    return tuple(validated)
+    return tuple(validated)  # type: ignore[return-value]
 
 
 def assert_agentops_operation_allowed(service: str, operation: str) -> ApiOperation:
