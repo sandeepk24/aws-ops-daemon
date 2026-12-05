@@ -12,6 +12,9 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Preserve explicit missing-data states instead of implicit `None` fallbacks.
 - Keep Bedrock and other AI invocations behind explicit feature flags.
 - Inventory API calls must be registered in `inventory/api_catalog.py` and validated against botocore before use.
+- FinOps API calls must be registered in `finops/api_catalog.py` and validated against botocore before use.
+- Never invent Bedrock prices; use AWS Pricing API evidence or mark rates `MISSING`.
+- Never double-count CUR, Cost Explorer, invocation estimates, and AgentCore spans in the same actual total.
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 
 ## Working Conventions

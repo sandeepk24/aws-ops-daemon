@@ -24,6 +24,8 @@ The application is designed to use the build host's AWS credential chain, includ
 - Generate and review `policies/aws-ops-daemon-inventory-readonly.json` with `aws-ops-daemon generate-inventory-policy` before attaching roles in AWS accounts.
 - Associated S3 access is limited to `s3:GetBucketTagging` for buckets referenced by Knowledge Base data sources. Inventory does not list every bucket in an account.
 - Temporary STS credentials are refreshed before expiry; static keys are never stored in config.
+- Bedrock FinOps APIs are allowlisted in `finops/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-finops-readonly.json` before attaching roles.
+- Pricing rows without AWS Price List evidence are marked `MISSING`; the platform never invents token rates.
 
 ## Write Safety
 

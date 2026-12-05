@@ -28,7 +28,15 @@
 
 ### Bedrock FinOps
 
-Designed to analyze model cost, usage patterns, token efficiency, and provisioned throughput posture.
+Implemented in the `finops` package:
+
+- Cost Explorer and optional CUR / CUR 2.0 Athena sources
+- Versioned AWS Price List catalog (`pricing:GetProducts`) — missing rates stay `MISSING` (never invented)
+- Category split: inference, embedding, reranking, guardrails, provisioned throughput, AgentCore, vector storage, S3, observability
+- Cost bases: `actual`, `estimated`, `allocated`, `unattributed`
+- Dedup rule: CUR > Cost Explorer for actuals; invocation/AgentCore estimates never enter actual totals
+- Reconciliation, anomaly detection, monthly forecasts, cost/successful-request, historical trends
+- CLI: `analyze-finops`, `generate-finops-policy`; API: `GET /finops/latest`
 
 ### AgentOps
 

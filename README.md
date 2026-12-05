@@ -42,7 +42,10 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
    `aws-ops-daemon generate-inventory-policy --config config.yaml`
 5. Discover inventory across configured accounts/regions (read-only):
    `aws-ops-daemon discover-inventory --config config.yaml`
-6. Start the API:
+6. Generate FinOps IAM policy and run Bedrock cost analytics:
+   `aws-ops-daemon generate-finops-policy --config config.yaml`
+   `aws-ops-daemon analyze-finops --config config.yaml`
+7. Start the API:
    `aws-ops-daemon serve --config config.yaml`
 
 For the frontend:
@@ -69,4 +72,5 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - Static keys such as `AWS_ACCESS_KEY_ID` are forbidden in config files.
 - AWS auth is expected to come from the host credential chain plus optional STS `AssumeRole`.
 - Inventory discovery is read-only and gated by `app.read_only`.
-- Lens collectors remain stubs for analytics-oriented collection.
+- Bedrock FinOps uses Cost Explorer / optional CUR Athena / AWS Pricing only; estimated costs are withheld when verified rates are missing.
+- Other lens collectors remain stubs.
