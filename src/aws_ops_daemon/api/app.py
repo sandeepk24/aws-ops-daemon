@@ -24,6 +24,7 @@ from aws_ops_daemon.finops.repository import FinOpsRepository
 from aws_ops_daemon.inventory.repository import InventoryRepository
 from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
+from aws_ops_daemon.agentops.repository import AgentOpsRepository
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository

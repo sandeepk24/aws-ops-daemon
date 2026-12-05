@@ -17,6 +17,8 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Prompt / invocation-log API calls must be registered in `prompts/api_catalog.py` and validated against botocore before use.
 - RAG API calls must be registered in `rag/api_catalog.py` and validated against botocore before use.
 - Storage optimization API calls must be registered in `storage_opt/api_catalog.py` and validated against botocore before use.
+- AgentOps API calls must be registered in `agentops/api_catalog.py` and validated against botocore before use.
+- AgentOps must never fabricate missing spans/steps; mark incomplete traces explicitly. AgentCore/OTel costs are estimates only and must not enter FinOps actual totals.
 - Prefer S3 Inventory and Storage Lens over full-bucket scans; never download source documents unless explicitly authorized; never classify unused objects from LastModified alone; never modify or delete AWS resources.
 - Never invent Bedrock prices; use AWS Pricing API evidence or mark rates `MISSING`.
 - Never double-count CUR, Cost Explorer, invocation estimates, and AgentCore spans in the same actual total.

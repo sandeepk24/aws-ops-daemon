@@ -41,7 +41,15 @@ Implemented in the `finops` package:
 
 ### AgentOps
 
-Designed to summarize agent execution health, tool-use trends, failure patterns, and account or region skew.
+Implemented in the `agentops` package:
+
+- AgentCore observability insights, X-Ray traces, and application/OTel logs
+- Reconstructs parent-child execution graphs; incomplete traces are marked and never fabricated
+- Detects excessive model calls, repeated tools, loops, retries, planner/supervisor overhead, multi-agent chatter, sequential independent work, large tool results, failed token spend, long sessions
+- Estimates cost/tokens per execution and critical-path latency (estimates excluded from FinOps actuals)
+- Emits Mermaid waterfalls and dependency graphs
+- Recommends deterministic workflows, bounded iterations, selective tools, safe parallelism, and state compression
+- CLI: `analyze-agentops`, `generate-agentops-policy`; API: `GET /agentops/latest`
 
 ### Prompt Analytics
 
@@ -151,4 +159,4 @@ Inventory discovery validates and uses these installed botocore services/operati
 - `s3vectors`: `ListVectorBuckets`
 - `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
 
-Lens collectors for AgentOps remain stubs. Bedrock FinOps, latency analysis, prompt analytics, RAG optimization, and storage optimization collectors are implemented and must not perform writes or LLM invocations by default. RAG analytics never calls `StartIngestionJob` or `RetrieveAndGenerate`; `Retrieve` is evaluation-only behind explicit config gates. Storage optimization prefers S3 Inventory and Storage Lens over full-bucket scans, never classifies unused objects from LastModified alone, validates dependencies before delete/archive recommendations, and never modifies AWS resources.
+Bedrock FinOps, AgentOps, latency analysis, prompt analytics, RAG optimization, and storage optimization collectors are implemented and must not perform writes or LLM invocations by default. RAG analytics never calls `StartIngestionJob` or `RetrieveAndGenerate`; `Retrieve` is evaluation-only behind explicit config gates. Storage optimization prefers S3 Inventory and Storage Lens over full-bucket scans, never classifies unused objects from LastModified alone, validates dependencies before delete/archive recommendations, and never modifies AWS resources.

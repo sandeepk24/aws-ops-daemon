@@ -18,7 +18,7 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 | Inventory / resource discovery | **Implemented** (read-only multi-account discovery + graph) |
 | Latency analysis | **Implemented** (CloudWatch discovery/collection + performance analytics) |
 | Prompt analytics | **Implemented** (secure Bedrock invocation-log analytics) |
-| AgentOps | Scaffold only (stub collector / analytics / recommendations) |
+| AgentOps | **Implemented** (AgentCore/OTel/X-Ray graphs, anti-patterns, waterfalls) |
 | RAG optimization | **Implemented** (KB discovery, passive retrieval analytics, optional eval) |
 | Storage optimization | **Implemented** (AI S3 + vector backends, Inventory/Lens-first) |
 
@@ -51,7 +51,8 @@ aws-ops-daemon/
 │   ├── aws-ops-daemon-latency-readonly.json
 │   ├── aws-ops-daemon-prompts-readonly.json
 │   ├── aws-ops-daemon-rag-readonly.json
-│   └── aws-ops-daemon-storage-opt-readonly.json
+│   ├── aws-ops-daemon-storage-opt-readonly.json
+│   └── aws-ops-daemon-agentops-readonly.json
 ├── src/aws_ops_daemon/
 │   ├── config/          # Pydantic settings + YAML loader
 │   ├── aws/             # STS AssumeRole session factory + guards
@@ -144,7 +145,7 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 
 ## 8. Configuration surface
 
-`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, `rag.*`, and `storage_optimization.*` blocks (thresholds, budgets, optional evaluation gates, Inventory/Lens preferences).
+`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, `rag.*`, `storage_optimization.*`, and `agentops.*` blocks (thresholds, budgets, optional evaluation gates, Inventory/Lens preferences).
 
 ---
 
@@ -158,12 +159,13 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 | `policies/aws-ops-daemon-prompts-readonly.json` | CloudWatch Logs + approved S3 invocation logs |
 | `policies/aws-ops-daemon-rag-readonly.json` | Bedrock KB reads + CloudWatch/logs (+ optional Retrieve for eval) |
 | `policies/aws-ops-daemon-storage-opt-readonly.json` | AI S3 / vector storage reads (deny deletes/mutations) |
+| `policies/aws-ops-daemon-agentops-readonly.json` | AgentCore insights + X-Ray/logs (deny InvokeAgentRuntime) |
 
 ---
 
 ## 10. Tests
 
-`pytest` covers config, inventory, FinOps, latency, prompt analytics, RAG analytics, and storage optimization (association, Inventory/Lens preference, duplicate ETag caveats, dependency-gated recommendations, `/storage/latest`).
+`pytest` covers config, inventory, FinOps, latency, prompt analytics, RAG analytics, storage optimization, and AgentOps (graph incompleteness, anti-patterns, waterfalls, `/agentops/latest`).
 
 ---
 
@@ -206,6 +208,15 @@ As previously documented.
 - Duplicate detection with ETag caveats
 - Vector backend utilization analytics
 - Dependency-validated recommendations
+- Service/repo + collector/analytics/CLI/API wiring
+- Tests + docs
+
+### AgentOps
+- Config settings + models + API catalog/IAM
+- AgentCore/X-Ray/log collectors
+- Execution graph reconstruction (no fabricated steps)
+- Anti-pattern + cost/critical-path analytics
+- Waterfalls, dependency graphs, recommendations
 - Service/repo + collector/analytics/CLI/API wiring
 - Tests + docs
 
@@ -299,16 +310,56 @@ aws-ops-daemon analyze --lens storage_optimization --config config.yaml
 
 ---
 
-## 15. Still not built (next candidates)
+## 15. Phase I — AgentOps analytics
 
-- AgentOps collectors/engines (still stubs)
+Implemented in `src/aws_ops_daemon/agentops/`.
+
+### Sources
+
+- AgentCore observability insights (`ListAgentInsights` / `GetAgentInsight`)
+- X-Ray traces (`GetTraceSummaries` / `BatchGetTraces`)
+- Application / OpenTelemetry logs via `FilterLogEvents`
+- Optional provided OTel spans for offline/synthetic analysis
+
+### Graphs and visuals
+
+- Reconstruct parent-child execution graphs from observed span IDs only
+- Incomplete traces marked when parents are missing; **never fabricate steps**
+- Mermaid waterfalls and agent dependency graphs
+
+### Analytics
+
+- Excessive model invocations, repeated identical tool calls, loops, retry amplification
+- Unnecessary planner/supervisor spans, multi-agent overhead, sequential independent tools
+- Large tool results, failed spans that still consume tokens, long-running sessions
+- Estimated cost per execution / successful task, tokens per iteration, critical-path latency
+- Span-derived costs are estimates and excluded from FinOps actual totals
+
+### Recommendations
+
+- Deterministic workflows, bounded iterations, selective tool registration
+- Safe parallel execution, state compression / reduced handoff chatter
+
+### CLI / API
+
+```bash
+aws-ops-daemon generate-agentops-policy --config config.yaml
+aws-ops-daemon analyze-agentops --config config.yaml
+aws-ops-daemon analyze --lens agentops --config config.yaml
+# GET /agentops/latest
+```
+
+---
+
+## 16. Still not built (next candidates)
+
 - Frontend wiring to live API snapshot routes
 - Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)
 - CI workflow, packaging/release automation, deployment manifests
 
 ---
 
-## 16. Quickstart reminder
+## 17. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon
@@ -325,6 +376,7 @@ aws-ops-daemon analyze-latency --config config.yaml
 aws-ops-daemon analyze-prompts --config config.yaml
 aws-ops-daemon analyze-rag --config config.yaml
 aws-ops-daemon analyze-storage --config config.yaml
+aws-ops-daemon analyze-agentops --config config.yaml
 aws-ops-daemon serve --config config.yaml
 ```
 
