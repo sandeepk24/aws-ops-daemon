@@ -1,0 +1,532 @@
+# Deterministic recommendation ruleset v1.
+# Savings are projected ranges only — never guaranteed. Remediations are never auto-applied.
+# Exclusivity groups share a savings budget so overlapping findings cannot double-count.
+
+ruleset_id: aws-ops-daemon-default
+version: "1.0.0"
+description: >
+  Cross-lens anti-pattern rules for prompts, agents, RAG, and AI storage.
+  Conservative savings fractions are further scaled by conservative_factor.
+conservative_factor: 0.7
+
+exclusivity_groups:
+  prompt_input_tokens:
+    - excessive_prompt_tokens
+    - repeated_prompt_prefixes
+    - low_cache_utilization
+    - rag_context_inflation
+  output_tokens:
+    - oversized_outputs
+  model_selection:
+    - expensive_model_selection
+  agent_execution:
+    - excessive_agent_iterations
+    - repeated_tool_calls
+    - unnecessary_retries
+  rag_ingestion:
+    - ingestion_churn
+  vector_storage:
+    - oversized_vector_databases
+    - storage_inefficiencies
+
+group_budget_fractions:
+  prompt_input_tokens: 0.45
+  output_tokens: 0.35
+  model_selection: 0.40
+  agent_execution: 0.35
+  rag_ingestion: 0.30
+  vector_storage: 0.40
+
+rules:
+  - id: excessive_prompt_tokens
+    title: Excessive prompt / input tokens
+    lens: prompt_analytics
+    severity: HIGH
+    enabled: true
+    when_all:
+      - metric: avg_input_tokens
+        op: gt
+        value: 8000
+      - metric: estimated_input_token_spend_usd
+        op: gt
+        value: 0
+    account_metric: null
+    resource_metric_label: top_prompt_template
+    measurement_period_key: measurement_period
+    root_cause_hypothesis: >
+      System prompts, conversation history, or attached context are larger than needed
+      for the observed task, driving input-token spend without proportional quality gains.
+    savings:
+      savings_fraction_low: 0.15
+      savings_fraction_high: 0.40
+      cost_metric: estimated_input_token_spend_usd
+    savings_groups: [prompt_input_tokens]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Aggressive truncation may remove task-critical instructions or grounding.
+    security_risks:
+      - Rewriting prompts can accidentally drop safety or policy clauses.
+    remediation_steps:
+      - Measure median and P95 input tokens per template and application.
+      - Compress or modularize static system prompts; move rarely used instructions behind retrieval.
+      - Cap conversation history and strip redundant tool/RAG payloads before model calls.
+      - Re-evaluate quality on a held-out sample before broad rollout.
+    validation_plan:
+      - Compare input-token distributions and task success rates pre/post change.
+      - Confirm estimated spend deltas align with FinOps/invocation estimates (not guaranteed).
+    rollback_plan:
+      - Restore prior prompt templates and history windows from version control.
+      - Feature-flag truncation so operators can disable it without redeploying collectors.
+    evidence_metrics:
+      - avg_input_tokens
+      - p95_input_tokens
+      - estimated_input_token_spend_usd
+      - expensive_prompt_findings
+
+  - id: oversized_outputs
+    title: Oversized model outputs
+    lens: prompt_analytics
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: avg_output_tokens
+        op: gt
+        value: 2000
+      - metric: estimated_output_token_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_prompt_template
+    root_cause_hypothesis: >
+      Models are emitting verbose completions (or unbounded max_tokens) beyond what
+      downstream consumers require, inflating output-token cost and latency.
+    savings:
+      savings_fraction_low: 0.10
+      savings_fraction_high: 0.35
+      cost_metric: estimated_output_token_spend_usd
+    savings_groups: [output_tokens]
+    confidence: medium
+    implementation_effort: low
+    operational_risk: low
+    quality_risks:
+      - Lower max_tokens may truncate structured answers if schemas are not enforced.
+    security_risks: []
+    remediation_steps:
+      - Set explicit max_tokens / stop sequences aligned to response schemas.
+      - Prefer structured outputs or constrained decoding where supported.
+      - Instruct models to answer concisely for non-generative tasks.
+    validation_plan:
+      - Track output-token P95 and schema-validation failure rates after changes.
+    rollback_plan:
+      - Revert max_tokens and prompt wording to the previous release.
+    evidence_metrics:
+      - avg_output_tokens
+      - p95_output_tokens
+      - estimated_output_token_spend_usd
+      - context_bloat_findings
+
+  - id: repeated_prompt_prefixes
+    title: Repeated prompt prefixes without reuse
+    lens: prompt_analytics
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: duplicate_findings
+        op: gt
+        value: 0
+      - metric: repeated_prefix_share
+        op: gte
+        value: 0.25
+    resource_metric_label: top_prompt_template
+    root_cause_hypothesis: >
+      Large static prefixes are resent on every invocation instead of being cached or
+      factored into reusable prompt components, multiplying input-token spend.
+    savings:
+      savings_fraction_low: 0.10
+      savings_fraction_high: 0.30
+      cost_metric: estimated_input_token_spend_usd
+    savings_groups: [prompt_input_tokens]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: low
+    quality_risks:
+      - Incorrect prefix boundaries can change model behavior across templates.
+    security_risks:
+      - Shared cached prefixes must not leak tenant-specific or sensitive content.
+    remediation_steps:
+      - Factor stable system/tool instructions into a single cacheable prefix.
+      - Enable provider prompt caching where available for stable prefixes.
+      - Deduplicate identical requests at the application layer when safe.
+    validation_plan:
+      - Confirm duplicate/prefix findings decline and cache-read tokens rise where supported.
+    rollback_plan:
+      - Disable caching feature flag and restore prior prompt assembly.
+    evidence_metrics:
+      - duplicate_findings
+      - repeated_prefix_share
+      - estimated_input_token_spend_usd
+
+  - id: low_cache_utilization
+    title: Low prompt-cache utilization
+    lens: prompt_analytics
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: cache_eligible_input_tokens
+        op: gt
+        value: 0
+      - metric: cache_hit_rate
+        op: lt
+        value: 0.2
+    resource_metric_label: top_model_id
+    root_cause_hypothesis: >
+      Workloads appear eligible for prompt caching but observed cache hit rates are low,
+      so repeated static context is billed at full input-token rates.
+    savings:
+      savings_fraction_low: 0.08
+      savings_fraction_high: 0.25
+      cost_metric: estimated_input_token_spend_usd
+    savings_groups: [prompt_input_tokens]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: low
+    quality_risks: []
+    security_risks:
+      - Cache keys must isolate tenants and environments to avoid cross-tenant leakage.
+    remediation_steps:
+      - Stabilize prefix ordering and content so cache keys remain consistent.
+      - Prefer models/APIs that expose cache read/write token metrics.
+      - Measure cache hit rate after enabling caching; do not assume savings.
+    validation_plan:
+      - Track cache_read_tokens / cache_write_tokens and hit rate over a measurement window.
+    rollback_plan:
+      - Turn off caching via application config without changing collector posture.
+    evidence_metrics:
+      - cache_hit_rate
+      - cache_eligible_input_tokens
+      - cache_read_tokens
+      - cache_write_tokens
+
+  - id: expensive_model_selection
+    title: Expensive model selection for the workload
+    lens: bedrock_finops
+    severity: HIGH
+    enabled: true
+    when_all:
+      - metric: premium_model_spend_share
+        op: gte
+        value: 0.4
+      - metric: estimated_model_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_model_id
+    root_cause_hypothesis: >
+      A disproportionate share of spend is on premium models for tasks that may tolerate
+      smaller or specialized alternatives without required quality regressions.
+    savings:
+      savings_fraction_low: 0.15
+      savings_fraction_high: 0.45
+      cost_metric: estimated_model_spend_usd
+    savings_groups: [model_selection]
+    confidence: low
+    implementation_effort: high
+    operational_risk: high
+    quality_risks:
+      - Cheaper models may degrade reasoning, grounding, or tool-use accuracy.
+    security_risks:
+      - Model swaps can change refusal/safety behavior; re-validate guardrails.
+    remediation_steps:
+      - Route simple classification/summarization to lower-cost models via policy.
+      - Keep premium models for complex or high-risk paths behind explicit routing.
+      - Run offline quality evaluations before production substitution.
+    validation_plan:
+      - Compare task metrics and FinOps estimated spend by model after routing changes.
+    rollback_plan:
+      - Restore prior model routing configuration immediately via feature flag.
+    evidence_metrics:
+      - premium_model_spend_share
+      - estimated_model_spend_usd
+      - model_invocation_count
+
+  - id: excessive_agent_iterations
+    title: Excessive agent iterations / model hops
+    lens: agentops
+    severity: HIGH
+    enabled: true
+    when_all:
+      - metric: avg_model_invocations_per_execution
+        op: gt
+        value: 8
+      - metric: estimated_agent_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_agent_id
+    root_cause_hypothesis: >
+      Agents loop through planner/supervisor/model steps beyond useful bounds, multiplying
+      invocations and estimated spend per successful outcome.
+    savings:
+      savings_fraction_low: 0.15
+      savings_fraction_high: 0.40
+      cost_metric: estimated_agent_spend_usd
+    savings_groups: [agent_execution]
+    confidence: medium
+    implementation_effort: high
+    operational_risk: high
+    quality_risks:
+      - Lower iteration caps may stop agents before completing multi-step tasks.
+    security_risks: []
+    remediation_steps:
+      - Cap max model invocations and planner hops per session.
+      - Prefer deterministic workflows for well-known task graphs.
+      - Compress agent state between hops to reduce prompt growth.
+    validation_plan:
+      - Monitor completion rate, iteration histograms, and estimated spend per success.
+    rollback_plan:
+      - Raise or remove caps via config and redeploy agent runtime settings only.
+    evidence_metrics:
+      - avg_model_invocations_per_execution
+      - loop_cycle_findings
+      - estimated_agent_spend_usd
+
+  - id: repeated_tool_calls
+    title: Repeated identical tool calls
+    lens: agentops
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: repeated_tool_call_findings
+        op: gt
+        value: 0
+      - metric: estimated_agent_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_agent_id
+    root_cause_hypothesis: >
+      Agents re-invoke the same tools with equivalent arguments inside a session, wasting
+      latency and tokens without new evidence.
+    savings:
+      savings_fraction_low: 0.08
+      savings_fraction_high: 0.25
+      cost_metric: estimated_agent_spend_usd
+    savings_groups: [agent_execution]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Over-aggressive tool memoization may serve stale results for mutable backends.
+    security_risks: []
+    remediation_steps:
+      - Memoize idempotent tool results within a session TTL.
+      - Narrow tool schemas and discourage speculative re-queries in prompts.
+      - Surface repeated-tool findings to agent owners with evidence spans.
+    validation_plan:
+      - Confirm repeated_tool_call_findings decline without raising task failure rates.
+    rollback_plan:
+      - Disable memoization TTL and restore prior tool-policy config.
+    evidence_metrics:
+      - repeated_tool_call_findings
+      - estimated_agent_spend_usd
+
+  - id: rag_context_inflation
+    title: RAG context inflation
+    lens: rag_optimization
+    severity: HIGH
+    enabled: true
+    when_all:
+      - metric: avg_retrieved_context_tokens
+        op: gt
+        value: 4000
+      - metric: estimated_rag_context_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_knowledge_base_id
+    root_cause_hypothesis: >
+      Retrieval returns oversized or low-precision context that is stuffed into prompts,
+      inflating input tokens with limited grounding benefit.
+    savings:
+      savings_fraction_low: 0.12
+      savings_fraction_high: 0.35
+      cost_metric: estimated_rag_context_spend_usd
+    savings_groups: [prompt_input_tokens]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Reducing top-k or chunk size may omit necessary grounding passages.
+    security_risks:
+      - Broader retrieval can increase risk of exposing sensitive corpus content in prompts.
+    remediation_steps:
+      - Lower top-k / max context tokens and improve ranking/filters.
+      - Prefer smaller chunks with reranking over raw large passages.
+      - Measure answer groundedness after context reductions.
+    validation_plan:
+      - Track avg_retrieved_context_tokens and evaluation metrics (when enabled) over the window.
+    rollback_plan:
+      - Restore prior retrieval configuration (top-k, filters, chunking) from versioned config.
+    evidence_metrics:
+      - avg_retrieved_context_tokens
+      - estimated_rag_context_spend_usd
+      - retrieval_stat_rows
+
+  - id: unnecessary_retries
+    title: Unnecessary model / agent retries
+    lens: agentops
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: retry_amplification_findings
+        op: gt
+        value: 0
+      - metric: estimated_retry_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_agent_id
+    root_cause_hypothesis: >
+      Retries amplify spend after transient or permanent failures without backoff discipline
+      or non-retryable error classification.
+    savings:
+      savings_fraction_low: 0.10
+      savings_fraction_high: 0.30
+      cost_metric: estimated_retry_spend_usd
+    savings_groups: [agent_execution]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Fewer retries may surface more user-visible failures for flaky dependencies.
+    security_risks: []
+    remediation_steps:
+      - Classify non-retryable errors and stop retrying them.
+      - Apply exponential backoff with jitter and global retry budgets.
+      - Prefer idempotent tool design so safe retries do not duplicate side effects.
+    validation_plan:
+      - Compare retry counts, failure rates, and estimated_retry_spend_usd before/after.
+    rollback_plan:
+      - Restore prior retry policy settings via configuration.
+    evidence_metrics:
+      - retry_amplification_findings
+      - estimated_retry_spend_usd
+
+  - id: ingestion_churn
+    title: Knowledge Base ingestion churn
+    lens: rag_optimization
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: total_documents_modified
+        op: gt
+        value: 100
+      - metric: estimated_ingestion_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_knowledge_base_id
+    root_cause_hypothesis: >
+      Frequent re-ingestion or high document churn drives embedding and indexing cost
+      without corresponding retrieval quality improvements.
+    savings:
+      savings_fraction_low: 0.10
+      savings_fraction_high: 0.30
+      cost_metric: estimated_ingestion_spend_usd
+    savings_groups: [rag_ingestion]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Slower refresh cadences may serve stale documents for time-sensitive corpora.
+    security_risks: []
+    remediation_steps:
+      - Ingest only changed documents; avoid full-corpus rebuilds by default.
+      - Schedule batch ingestion windows and throttle concurrent jobs.
+      - Separate hot vs cold corpora with different refresh SLAs.
+    validation_plan:
+      - Track ingestion job counts, documents_modified, and embedding cost estimates.
+    rollback_plan:
+      - Re-enable prior ingestion schedule and job configuration.
+    evidence_metrics:
+      - total_documents_modified
+      - ingestion_jobs
+      - estimated_ingestion_spend_usd
+      - embedding_cost_rows
+
+  - id: oversized_vector_databases
+    title: Oversized vector databases
+    lens: storage_optimization
+    severity: HIGH
+    enabled: true
+    when_all:
+      - metric: vector_storage_gb
+        op: gt
+        value: 100
+      - metric: estimated_vector_storage_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_vector_backend_id
+    root_cause_hypothesis: >
+      Vector indexes retain stale, duplicate, or low-value embeddings at a scale that
+      dominates storage spend relative to active retrieval usage.
+    savings:
+      savings_fraction_low: 0.15
+      savings_fraction_high: 0.40
+      cost_metric: estimated_vector_storage_spend_usd
+    savings_groups: [vector_storage]
+    confidence: medium
+    implementation_effort: high
+    operational_risk: high
+    quality_risks:
+      - Aggressive pruning may remove embeddings still needed for rare queries.
+    security_risks:
+      - Deletion workflows must respect retention and legal hold requirements.
+    remediation_steps:
+      - Expire unused collections and soft-deleted vectors on a documented TTL.
+      - Deduplicate near-identical embeddings where safe.
+      - Right-size index capacity to observed query QPS and working set.
+    validation_plan:
+      - Measure vector_storage_gb and query recall/latency after pruning windows.
+    rollback_plan:
+      - Restore snapshots/backups of vector collections before destructive pruning.
+    evidence_metrics:
+      - vector_storage_gb
+      - estimated_vector_storage_spend_usd
+      - vector_backends
+
+  - id: storage_inefficiencies
+    title: AI storage inefficiencies (S3 / artifacts)
+    lens: storage_optimization
+    severity: MEDIUM
+    enabled: true
+    when_all:
+      - metric: reclaimable_storage_gb
+        op: gt
+        value: 50
+      - metric: estimated_reclaimable_storage_spend_usd
+        op: gt
+        value: 0
+    resource_metric_label: top_s3_prefix
+    root_cause_hypothesis: >
+      Training/inference artifacts, duplicates, or non-current object versions accumulate
+      in AI-related buckets without lifecycle policies matched to usage.
+    savings:
+      savings_fraction_low: 0.15
+      savings_fraction_high: 0.45
+      cost_metric: estimated_reclaimable_storage_spend_usd
+    savings_groups: [vector_storage]
+    confidence: medium
+    implementation_effort: medium
+    operational_risk: medium
+    quality_risks:
+      - Lifecycle transitions can slow cold-path restores for rarely accessed datasets.
+    security_risks:
+      - Ensure deletion does not remove audit or compliance-required artifacts.
+    remediation_steps:
+      - Apply lifecycle rules for incomplete multipart, noncurrent versions, and stale prefixes.
+      - Review ETag-inconclusive duplicate candidates manually before deletion.
+      - Move cold artifacts to cheaper storage classes where access patterns allow.
+    validation_plan:
+      - Confirm reclaimable_storage_gb declines and no required datasets are missing.
+    rollback_plan:
+      - Suspend lifecycle rules and restore from versioning/backups if needed.
+    evidence_metrics:
+      - reclaimable_storage_gb
+      - estimated_reclaimable_storage_spend_usd
+      - duplicate_candidate_bytes
