@@ -72,6 +72,13 @@ class RecommendationRuleDefinition(BaseModel):
     validation_plan: list[str] = Field(default_factory=list)
     rollback_plan: list[str] = Field(default_factory=list)
     evidence_metrics: list[str] = Field(default_factory=list)
+    # Human-readable formula describing how projected savings were derived.
+    calculation_method: str = (
+        "projected_savings = current_cost_metric * savings_fraction_range * conservative_factor; "
+        "allocated via exclusivity-group budget; never guaranteed"
+    )
+    # Require at least one evidence metric to be present in context or skip the finding.
+    require_measurable_evidence: bool = True
 
 
 class RecommendationRuleset(BaseModel):

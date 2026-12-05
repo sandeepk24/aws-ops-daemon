@@ -59,13 +59,22 @@ def _projected_savings(
     return current_cost, low, high
 
 
+def _calculation_method(rule: RecommendationRuleDefinition, conservative_factor: float) -> str:
+    return (
+        f"{rule.calculation_method}; "
+        f"cost_metric={rule.savings.cost_metric}; "
+        f"fraction=[{rule.savings.savings_fraction_low}, {rule.savings.savings_fraction_high}]; "
+        f"conservative_factor={conservative_factor}"
+    )
+
+
 def build_finding(
     rule: RecommendationRuleDefinition,
     ruleset: RecommendationRuleset,
     context: RecommendationContext,
     *,
     conservative_factor: float,
-) -> RecommendationFinding:
+) -> RecommendationFinding | None:
     current_cost, low, high = _projected_savings(rule, context, conservative_factor)
     evidence: dict[str, float | str] = {}
     for key in rule.evidence_metrics:
@@ -73,6 +82,13 @@ def build_finding(
             evidence[key] = context.metrics[key]
         elif key in context.labels:
             evidence[key] = context.labels[key]
+
+    if rule.require_measurable_evidence and not evidence:
+        # Refuse unsupported conclusions without measurable evidence.
+        return None
+    if current_cost is None:
+        return None
+
     period = None
     if rule.measurement_period_key in context.labels:
         period = context.labels[rule.measurement_period_key]
@@ -82,6 +98,8 @@ def build_finding(
     affected = None
     if rule.resource_metric_label and rule.resource_metric_label in context.labels:
         affected = context.labels[rule.resource_metric_label]
+    if affected is None:
+        affected = "unattributed-resource"
 
     account = context.account_id
     if rule.account_metric and rule.account_metric in context.labels:
@@ -98,13 +116,15 @@ def build_finding(
         affected_resource=affected,
         lens=rule.lens,
         observed_evidence=evidence,
-        measurement_period=period,
+        measurement_period=period or "unspecified-period",
+        calculation_method=_calculation_method(rule, conservative_factor),
         root_cause_hypothesis=rule.root_cause_hypothesis.strip(),
         current_estimated_cost_usd=current_cost,
         projected_savings_usd_low=low,
         projected_savings_usd_high=high,
         allocated_savings_usd=None,
         savings_guaranteed=False,
+        unsupported_conclusion=False,
         confidence=rule.confidence,
         implementation_effort=rule.implementation_effort,
         operational_risk=rule.operational_risk,
@@ -117,6 +137,7 @@ def build_finding(
         notes=[
             "Projected savings are conservative ranges, not guarantees.",
             "Remediations are never applied automatically by this engine.",
+            "Finding includes measurable evidence, affected resource, period, and calculation method.",
         ],
     )
 
@@ -131,5 +152,7 @@ def evaluate_ruleset(
     findings: list[RecommendationFinding] = []
     for rule in ruleset.rules:
         if rule_matches(rule, context):
-            findings.append(build_finding(rule, ruleset, context, conservative_factor=factor))
+            finding = build_finding(rule, ruleset, context, conservative_factor=factor)
+            if finding is not None:
+                findings.append(finding)
     return findings

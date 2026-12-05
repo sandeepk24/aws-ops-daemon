@@ -57,6 +57,7 @@ class RecommendationFinding(BaseModel):
     lens: str | None = None
     observed_evidence: dict[str, Any] = Field(default_factory=dict)
     measurement_period: str | None = None
+    calculation_method: str
     root_cause_hypothesis: str
     current_estimated_cost_usd: float | None = None
     projected_savings_usd_low: float | None = None
@@ -64,6 +65,7 @@ class RecommendationFinding(BaseModel):
     allocated_savings_usd: float | None = None
     savings_basis: SavingsBasis = SavingsBasis.PROJECTED_RANGE
     savings_guaranteed: bool = False
+    unsupported_conclusion: bool = False
     confidence: ConfidenceLevel
     implementation_effort: ImplementationEffort
     operational_risk: OperationalRisk
