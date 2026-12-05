@@ -39,6 +39,43 @@ features:
   rag_optimization: true
   latency_analysis: true
 
+finops:
+  cost_explorer_enabled: true
+  pricing_api_enabled: true
+  pricing_region: us-east-1
+  pricing_service_codes:
+    - AmazonBedrock
+    - AmazonBedrockService
+  granularities:
+    - DAILY
+    - MONTHLY
+  cost_allocation_tag_keys:
+    - Application
+    - Environment
+    - Team
+  group_by_dimensions:
+    - LINKED_ACCOUNT
+    - REGION
+    - USAGE_TYPE
+    - OPERATION
+  bedrock_service_filter_values:
+    - Amazon Bedrock
+    - AmazonBedrock
+    - Amazon Bedrock AgentCore
+  anomaly_growth_pct_threshold: 35.0
+  idle_provisioned_utilization_threshold: 0.15
+  expensive_model_share_pct_threshold: 40.0
+  forecast_months: 1
+  cur_athena:
+    enabled: false
+    cur_version: CUR_2_0
+    workgroup: null
+    database: null
+    table: null
+    output_s3_uri: null
+    catalog: AwsDataCatalog
+    query_timeout_seconds: 120
+
 api:
   host: 127.0.0.1
   port: 8080

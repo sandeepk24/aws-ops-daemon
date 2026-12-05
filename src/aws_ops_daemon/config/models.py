@@ -134,6 +134,79 @@ class ApiSettings(BaseModel):
     port: int = Field(default=8080, ge=1, le=65535)
 
 
+class CurAthenaSettings(BaseModel):
+    """Optional CUR / CUR 2.0 Athena dataset configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    cur_version: str = Field(default="CUR_2_0", pattern=r"^(CUR_1_0|CUR_2_0)$")
+    workgroup: str | None = None
+    database: str | None = None
+    table: str | None = None
+    output_s3_uri: str | None = None
+    catalog: str = "AwsDataCatalog"
+    query_timeout_seconds: int = Field(default=120, ge=10, le=3600)
+
+    @model_validator(mode="after")
+    def require_athena_fields_when_enabled(self) -> "CurAthenaSettings":
+        if not self.enabled:
+            return self
+        missing = [
+            name
+            for name, value in {
+                "workgroup": self.workgroup,
+                "database": self.database,
+                "table": self.table,
+                "output_s3_uri": self.output_s3_uri,
+            }.items()
+            if not value
+        ]
+        if missing:
+            msg = f"finops.cur_athena.enabled requires: {', '.join(missing)}"
+            raise ValueError(msg)
+        if self.output_s3_uri and not self.output_s3_uri.startswith("s3://"):
+            raise ValueError("finops.cur_athena.output_s3_uri must be an s3:// URI")
+        return self
+
+
+class FinOpsSettings(BaseModel):
+    """Bedrock FinOps collection and analytics settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cost_explorer_enabled: bool = True
+    pricing_api_enabled: bool = True
+    pricing_region: str = "us-east-1"
+    pricing_service_codes: list[str] = Field(
+        default_factory=lambda: ["AmazonBedrock", "AmazonBedrockService"]
+    )
+    granularities: list[str] = Field(default_factory=lambda: ["DAILY", "MONTHLY"])
+    cost_allocation_tag_keys: list[str] = Field(
+        default_factory=lambda: ["Application", "application", "Environment", "Team"]
+    )
+    group_by_dimensions: list[str] = Field(
+        default_factory=lambda: [
+            "LINKED_ACCOUNT",
+            "REGION",
+            "USAGE_TYPE",
+            "OPERATION",
+        ]
+    )
+    bedrock_service_filter_values: list[str] = Field(
+        default_factory=lambda: [
+            "Amazon Bedrock",
+            "AmazonBedrock",
+            "Amazon Bedrock AgentCore",
+        ]
+    )
+    anomaly_growth_pct_threshold: float = Field(default=35.0, ge=0.0)
+    idle_provisioned_utilization_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
+    expensive_model_share_pct_threshold: float = Field(default=40.0, ge=0.0)
+    forecast_months: int = Field(default=1, ge=1, le=12)
+    cur_athena: CurAthenaSettings = Field(default_factory=CurAthenaSettings)
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -144,6 +217,7 @@ class AppConfig(BaseModel):
     aws: AwsSettings
     features: FeatureFlags = Field(default_factory=FeatureFlags)
     api: ApiSettings = Field(default_factory=ApiSettings)
+    finops: FinOpsSettings = Field(default_factory=FinOpsSettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":
