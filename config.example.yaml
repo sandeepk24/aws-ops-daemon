@@ -67,6 +67,7 @@ finops:
   idle_provisioned_utilization_threshold: 0.15
   expensive_model_share_pct_threshold: 40.0
   forecast_months: 1
+  max_cost_explorer_requests_per_run: 40
   cur_athena:
     enabled: false
     cur_version: CUR_2_0
@@ -76,6 +77,8 @@ finops:
     output_s3_uri: null
     catalog: AwsDataCatalog
     query_timeout_seconds: 120
+    max_queries_per_run: 20
+    max_scanned_bytes_per_run: null
 
 latency:
   cloudwatch_enabled: true
@@ -249,3 +252,30 @@ api:
     - http://localhost:5173
   default_page_size: 25
   max_page_size: 200
+
+# Production scheduling / build-server ops (no static AWS credentials here).
+ops:
+  data_dir: ./data
+  lock_path: ./data/locks/ai-lens.lock
+  checkpoint_dir: ./data/checkpoints
+  report_dir: ./data/reports
+  staging_dir: ./data/staging
+  published_dir: ./data/published
+  lock_timeout_seconds: 3600
+  lock_stale_seconds: 7200
+  fail_open_on_partial: true
+  require_host_iam_credentials: true
+  daily_anomaly_report_hour_utc: 6
+  weekly_optimization_weekday_utc: 0
+  frequencies:
+    inventory: 24
+    bedrock_finops: 24
+    latency_analysis: 6
+    prompt_analytics: 6
+    rag_optimization: 24
+    storage_optimization: 24
+    agentops: 6
+  budgets:
+    athena_max_queries_per_run: 20
+    cloudwatch_max_metric_queries_per_run: 120
+    cost_explorer_max_requests_per_run: 40

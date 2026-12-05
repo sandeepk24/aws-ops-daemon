@@ -161,6 +161,8 @@ class CurAthenaSettings(BaseModel):
     output_s3_uri: str | None = None
     catalog: str = "AwsDataCatalog"
     query_timeout_seconds: int = Field(default=120, ge=10, le=3600)
+    max_queries_per_run: int = Field(default=20, ge=1, le=200)
+    max_scanned_bytes_per_run: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def require_athena_fields_when_enabled(self) -> "CurAthenaSettings":
@@ -218,6 +220,7 @@ class FinOpsSettings(BaseModel):
     idle_provisioned_utilization_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
     expensive_model_share_pct_threshold: float = Field(default=40.0, ge=0.0)
     forecast_months: int = Field(default=1, ge=1, le=12)
+    max_cost_explorer_requests_per_run: int = Field(default=40, ge=1, le=500)
     cur_athena: CurAthenaSettings = Field(default_factory=CurAthenaSettings)
 
 
@@ -459,6 +462,51 @@ class AgentOpsSettings(BaseModel):
     estimated_output_token_usd: float | None = None
 
 
+class LensCollectionFrequencies(BaseModel):
+    """Minimum hours between successful scheduled collections per lens."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inventory: int = Field(default=24, ge=1, le=24 * 30)
+    bedrock_finops: int = Field(default=24, ge=1, le=24 * 30)
+    latency_analysis: int = Field(default=6, ge=1, le=24 * 14)
+    prompt_analytics: int = Field(default=6, ge=1, le=24 * 14)
+    rag_optimization: int = Field(default=24, ge=1, le=24 * 30)
+    storage_optimization: int = Field(default=24, ge=1, le=24 * 30)
+    agentops: int = Field(default=6, ge=1, le=24 * 14)
+
+
+class OpsBudgetSettings(BaseModel):
+    """Cross-lens request budgets enforced by the ops orchestrator."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    athena_max_queries_per_run: int = Field(default=20, ge=1, le=200)
+    cloudwatch_max_metric_queries_per_run: int = Field(default=120, ge=1, le=1000)
+    cost_explorer_max_requests_per_run: int = Field(default=40, ge=1, le=500)
+
+
+class OpsSettings(BaseModel):
+    """Production deployment, locking, checkpoints, and report settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    data_dir: Path = Path("./data")
+    lock_path: Path = Path("./data/locks/ai-lens.lock")
+    checkpoint_dir: Path = Path("./data/checkpoints")
+    report_dir: Path = Path("./data/reports")
+    staging_dir: Path = Path("./data/staging")
+    published_dir: Path = Path("./data/published")
+    lock_timeout_seconds: int = Field(default=3600, ge=30, le=24 * 3600)
+    lock_stale_seconds: int = Field(default=7200, ge=60, le=48 * 3600)
+    frequencies: LensCollectionFrequencies = Field(default_factory=LensCollectionFrequencies)
+    budgets: OpsBudgetSettings = Field(default_factory=OpsBudgetSettings)
+    daily_anomaly_report_hour_utc: int = Field(default=6, ge=0, le=23)
+    weekly_optimization_weekday_utc: int = Field(default=0, ge=0, le=6)
+    fail_open_on_partial: bool = True
+    require_host_iam_credentials: bool = True
+
+
 class RecommendationEngineSettings(BaseModel):
     """Deterministic YAML-driven recommendation engine settings.
 
@@ -513,6 +561,7 @@ class AppConfig(BaseModel):
     recommendation_engine: RecommendationEngineSettings = Field(
         default_factory=RecommendationEngineSettings
     )
+    ops: OpsSettings = Field(default_factory=OpsSettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":
