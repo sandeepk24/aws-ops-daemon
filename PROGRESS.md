@@ -19,7 +19,7 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 | Latency analysis | **Implemented** (CloudWatch discovery/collection + performance analytics) |
 | Prompt analytics | **Implemented** (secure Bedrock invocation-log analytics) |
 | AgentOps | Scaffold only (stub collector / analytics / recommendations) |
-| RAG optimization | Scaffold only |
+| RAG optimization | **Implemented** (KB discovery, passive retrieval analytics, optional eval) |
 
 **Hard defaults**
 
@@ -48,7 +48,8 @@ aws-ops-daemon/
 │   ├── aws-ops-daemon-inventory-readonly.json
 │   ├── aws-ops-daemon-finops-readonly.json
 │   ├── aws-ops-daemon-latency-readonly.json
-│   └── aws-ops-daemon-prompts-readonly.json
+│   ├── aws-ops-daemon-prompts-readonly.json
+│   └── aws-ops-daemon-rag-readonly.json
 ├── src/aws_ops_daemon/
 │   ├── config/          # Pydantic settings + YAML loader
 │   ├── aws/             # STS AssumeRole session factory + guards
@@ -141,7 +142,7 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 
 ## 8. Configuration surface
 
-`config.example.yaml` includes `finops.*`, `latency.*`, and `prompts.*` blocks (destinations, HMAC env var, persistence defaults, thresholds, budgets).
+`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, and `rag.*` blocks (thresholds, budgets, optional evaluation gates).
 
 ---
 
@@ -153,12 +154,13 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 | `policies/aws-ops-daemon-finops-readonly.json` | CE / Pricing / Athena |
 | `policies/aws-ops-daemon-latency-readonly.json` | CloudWatch metrics (+ optional X-Ray) |
 | `policies/aws-ops-daemon-prompts-readonly.json` | CloudWatch Logs + approved S3 invocation logs |
+| `policies/aws-ops-daemon-rag-readonly.json` | Bedrock KB reads + CloudWatch/logs (+ optional Retrieve for eval) |
 
 ---
 
 ## 10. Tests
 
-`pytest` covers config, inventory, FinOps, latency, and prompt analytics (secure parsing, HMAC attribution, analytics/SQL on synthetic logs, `/prompts/latest`).
+`pytest` covers config, inventory, FinOps, latency, prompt analytics, and RAG analytics (catalog guards, chunking/ingestion, passive parsing, eval metrics, `/rag/latest`).
 
 ---
 
@@ -186,6 +188,15 @@ As previously documented.
 - Examples, unit tests, overhead measurement
 - Platform docs
 
+### RAG analytics
+- Config settings + models + API catalog/IAM
+- KB/data-source/chunking/ingestion discovery
+- Passive CloudWatch/logs/trace retrieval analytics
+- Optional authorized evaluation metrics
+- Recommendations with risks/migration/validation
+- Service/repo + collector/analytics/CLI/API wiring
+- Tests + docs
+
 ---
 
 ## 12. Phase F — Application Bedrock telemetry SDK
@@ -205,16 +216,56 @@ pytest packages/bedrock_telemetry/tests_sdk -q
 
 ---
 
-## 13. Still not built (next candidates)
+## 13. Phase G — Knowledge Base / RAG analytics
 
-- AgentOps and RAG **collectors/engines** (still stubs)
+Implemented in `src/aws_ops_daemon/rag/`.
+
+### Discovery (read-only)
+
+- Knowledge Bases, embedding models, vector stores, data sources
+- Ingestion jobs with scanned/indexed/modified/deleted/failed counts
+- Parsing strategies, chunk size/overlap, hierarchical levels, metadata-filter signals
+
+### Passive retrieval analysis
+
+- CloudWatch KB metrics, FilterLogEvents, optional X-Ray spans
+- Top-K, returned context size, empty/failure rates, duplicate chunks
+- Rerank latency signals; RAG context token contribution
+- Never calls `RetrieveAndGenerate` or `StartIngestionJob`
+
+### Optional authorized evaluation
+
+- Disabled by default; requires approved dataset + `allow_retrieve` + hard query budget
+- Metrics: Recall@K, MRR, nDCG, context precision, lexical answer correctness
+- `Retrieve` only — never generation
+
+### Recommendations
+
+- Chunking, metadata filtering, Top-K, hybrid search, reranking, context budgeting, ingestion churn
+- Each recommendation includes quality risks, migration requirements, and validation steps
+
+### CLI / API
+
+```bash
+aws-ops-daemon generate-rag-policy --config config.yaml
+aws-ops-daemon analyze-rag --config config.yaml
+aws-ops-daemon analyze --lens rag_optimization --config config.yaml
+aws-ops-daemon collect --lens rag_optimization --execute --config config.yaml
+# GET /rag/latest
+```
+
+---
+
+## 14. Still not built (next candidates)
+
+- AgentOps collectors/engines (still stubs)
 - Frontend wiring to live API snapshot routes
 - Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)
 - CI workflow, packaging/release automation, deployment manifests
 
 ---
 
-## 14. Quickstart reminder
+## 15. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon
@@ -229,6 +280,7 @@ aws-ops-daemon discover-inventory --config config.yaml
 aws-ops-daemon analyze-finops --config config.yaml
 aws-ops-daemon analyze-latency --config config.yaml
 aws-ops-daemon analyze-prompts --config config.yaml
+aws-ops-daemon analyze-rag --config config.yaml
 aws-ops-daemon serve --config config.yaml
 ```
 
