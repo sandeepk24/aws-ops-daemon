@@ -21,9 +21,8 @@ services:
     volumes:
       - ../config.yaml:/config/config.yaml:ro
       - ai_lens_data:/data
-    # Inherit host IAM when running on the build server (Linux):
-    network_mode: bridge
     command: ["ai-lens", "serve", "--config", "/config/config.yaml"]
+    # Prefer the build-server IAM instance/role. Do not bake static keys into the image.
 
   ai-lens-collect:
     image: aws-ai-lens:local

@@ -32,7 +32,7 @@ mkdir -p data/{locks,checkpoints,reports,staging,published} /var/log/ai-lens
 ```bash
 cp config.example.yaml config.yaml
 # Prefer deploy/config.container.example.yaml paths (/data/...) when containerized.
-cp deploy/.env.example deploy/.env   # fill non-secret region only
+cp deploy/env.example deploy/.env   # fill non-secret region only
 
 ./deploy/scripts/deploy.sh config.yaml
 ```
