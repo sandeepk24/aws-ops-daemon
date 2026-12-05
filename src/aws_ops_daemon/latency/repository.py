@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+
+from aws_ops_daemon.db.sqlite_util import connect_sqlite
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,7 +19,7 @@ class LatencyRepository:
 
     def initialize(self) -> None:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS latency_snapshots (
@@ -43,7 +45,7 @@ class LatencyRepository:
             )
 
     def save_snapshot(self, snapshot: LatencySnapshot) -> None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 INSERT INTO latency_snapshots (
@@ -62,7 +64,7 @@ class LatencyRepository:
             )
 
     def latest_summary(self) -> dict[str, object] | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 """
                 SELECT snapshot_id, created_at, state, summary, metrics_json
@@ -82,7 +84,7 @@ class LatencyRepository:
         }
 
     def get_snapshot(self, snapshot_id: str) -> LatencySnapshot | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 "SELECT payload_json FROM latency_snapshots WHERE snapshot_id = ?",
                 (snapshot_id,),
@@ -98,7 +100,7 @@ class LatencyRepository:
         return MissingDataState(str(summary["state"]))
 
     def get_watermark(self, account_id: str, region: str) -> datetime | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 """
                 SELECT watermark FROM latency_watermarks
@@ -111,7 +113,7 @@ class LatencyRepository:
         return datetime.fromisoformat(row[0])
 
     def set_watermark(self, account_id: str, region: str, watermark: datetime) -> None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 INSERT INTO latency_watermarks (account_id, region, watermark, updated_at)

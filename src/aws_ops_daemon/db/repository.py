@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+
+from aws_ops_daemon.db.sqlite_util import connect_sqlite
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +41,7 @@ class SqliteRepository(Repository):
 
     def initialize(self) -> None:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS lens_snapshots (
@@ -53,7 +55,7 @@ class SqliteRepository(Repository):
             )
 
     def list_snapshots(self, lens: str) -> list[LensSnapshotRecord]:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             rows = connection.execute(
                 """
                 SELECT lens, account_name, region, state, collected_at

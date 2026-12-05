@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+
+from aws_ops_daemon.db.sqlite_util import connect_sqlite
 from pathlib import Path
 
 from aws_ops_daemon.inventory.models import (
@@ -22,7 +24,7 @@ class InventoryRepository:
 
     def initialize(self) -> None:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS inventory_snapshots (
@@ -88,7 +90,7 @@ class InventoryRepository:
             )
 
     def save_snapshot(self, snapshot: InventorySnapshot) -> None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 INSERT INTO inventory_snapshots (
@@ -179,7 +181,7 @@ class InventoryRepository:
             )
 
     def latest_snapshot_summary(self) -> dict[str, object] | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 """
                 SELECT snapshot_id, created_at, state, summary_json
@@ -198,7 +200,7 @@ class InventoryRepository:
         }
 
     def list_resources(self, snapshot_id: str) -> list[InventoryResource]:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             rows = connection.execute(
                 """
                 SELECT resource_id, kind, arn, name, account_id, account_name, region, service,
@@ -229,7 +231,7 @@ class InventoryRepository:
         ]
 
     def list_edges(self, snapshot_id: str) -> list[DependencyEdge]:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             rows = connection.execute(
                 """
                 SELECT edge_id, source_resource_id, target_resource_id, relationship_type,
@@ -253,7 +255,7 @@ class InventoryRepository:
         ]
 
     def get_snapshot_state(self, snapshot_id: str) -> MissingDataState | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 "SELECT state FROM inventory_snapshots WHERE snapshot_id = ?",
                 (snapshot_id,),

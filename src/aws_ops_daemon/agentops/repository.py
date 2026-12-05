@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+
+from aws_ops_daemon.db.sqlite_util import connect_sqlite
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ class AgentOpsRepository:
 
     def initialize(self) -> None:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS agentops_snapshots (
@@ -44,7 +46,7 @@ class AgentOpsRepository:
             )
 
     def save_snapshot(self, snapshot: AgentOpsSnapshot) -> None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 INSERT INTO agentops_snapshots (
@@ -63,7 +65,7 @@ class AgentOpsRepository:
             )
 
     def get_snapshot(self, snapshot_id: str) -> AgentOpsSnapshot | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 "SELECT payload_json FROM agentops_snapshots WHERE snapshot_id = ?",
                 (snapshot_id,),
@@ -73,7 +75,7 @@ class AgentOpsRepository:
         return AgentOpsSnapshot.model_validate_json(row[0])
 
     def latest_summary(self) -> dict[str, Any] | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 """
                 SELECT snapshot_id, created_at, state, summary, metrics_json
@@ -93,7 +95,7 @@ class AgentOpsRepository:
         }
 
     def get_watermark(self, account_id: str, region: str) -> datetime | None:
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             row = connection.execute(
                 """
                 SELECT watermark FROM agentops_watermarks
@@ -107,7 +109,7 @@ class AgentOpsRepository:
 
     def set_watermark(self, account_id: str, region: str, watermark: datetime) -> None:
         stamp = watermark if watermark.tzinfo else watermark.replace(tzinfo=UTC)
-        with sqlite3.connect(self._database_path) as connection:
+        with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
                 INSERT INTO agentops_watermarks (account_id, region, watermark, updated_at)
