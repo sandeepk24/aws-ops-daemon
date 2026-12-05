@@ -3,7 +3,8 @@ export type LensKey =
   | "agentops"
   | "prompt_analytics"
   | "rag_optimization"
-  | "latency_analysis";
+  | "latency_analysis"
+  | "storage_optimization";
 
 export interface ConfigStatusResponse {
   read_only: boolean;

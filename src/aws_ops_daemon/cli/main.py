@@ -39,6 +39,10 @@ from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.rag.service import RagAnalyticsService
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.schemas.common import MissingDataEnvelope, MissingDataState
+from aws_ops_daemon.storage_opt.api_catalog import validate_storage_opt_api_catalog
+from aws_ops_daemon.storage_opt.iam_policy import write_storage_opt_least_privilege_policy
+from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
+from aws_ops_daemon.storage_opt.service import StorageOptimizationService
 
 app = typer.Typer(help="AWS Ops Daemon command line interface.")
 ConfigPathOption = Annotated[Path, typer.Option("--config", exists=True, file_okay=True, dir_okay=False)]
@@ -59,6 +63,7 @@ def _initialize_database(config: AppConfig) -> None:
     LatencyRepository(config.storage.sqlite_path).initialize()
     PromptAnalyticsRepository(config.storage.sqlite_path).initialize()
     RagAnalyticsRepository(config.storage.sqlite_path).initialize()
+    StorageOptimizationRepository(config.storage.sqlite_path).initialize()
 
 
 @app.command("validate-config")
@@ -72,7 +77,8 @@ def validate_config(config_path: ConfigPathOption = Path("config.yaml")) -> None
         f"finops_cur={config.finops.cur_athena.enabled} "
         f"latency_cw={config.latency.cloudwatch_enabled} "
         f"prompts_cw={config.prompts.cloudwatch_logs_enabled} "
-        f"rag_kb={config.rag.discover_knowledge_bases}"
+        f"rag_kb={config.rag.discover_knowledge_bases} "
+        f"storage_opt={config.features.storage_optimization}"
     )
 
 
@@ -91,7 +97,7 @@ def collect(
     dry_run: bool = typer.Option(True, "--dry-run/--execute"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run a lens collector. FinOps, latency, prompts, and RAG support --execute."""
+    """Run a lens collector. FinOps, latency, prompts, RAG, and storage support --execute."""
     container = _build_container(config_path)
     window = CollectionWindow.from_lookback_hours(container.config.aws.collection.default_lookback_hours)
     registry = build_collector_registry(container.config)
@@ -285,12 +291,47 @@ def generate_rag_policy(
     typer.echo(f"wrote least-privilege RAG policy to {path}")
 
 
+@app.command("analyze-storage")
+def analyze_storage(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    persist: bool = typer.Option(True, "--persist/--no-persist"),
+) -> None:
+    """Run AI S3 / vector storage optimization analytics (read-only)."""
+    container = _build_container(config_path)
+    service = StorageOptimizationService(
+        config=container.config,
+        session_factory=container.session_factory,
+    )
+    snapshot = service.analyze(persist=persist)
+    typer.echo(
+        "storage optimization snapshot "
+        f"id={snapshot.snapshot_id} state={snapshot.state.value} "
+        f"s3={len(snapshot.ai_s3_resources)} buckets={len(snapshot.bucket_analyses)} "
+        f"vectors={len(snapshot.vector_backends)} recommendations={len(snapshot.recommendations)}"
+    )
+
+
+@app.command("generate-storage-policy")
+def generate_storage_policy(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    output: Path = typer.Option(
+        Path("policies/aws-ops-daemon-storage-opt-readonly.json"), "--output"
+    ),
+) -> None:
+    """Generate a least-privilege IAM policy for storage optimization APIs."""
+    config = load_config(config_path)
+    validate_storage_opt_api_catalog()
+    role_arns = [account.role_arn for account in config.aws.accounts]
+    path = write_storage_opt_least_privilege_policy(output, role_arns=role_arns)
+    typer.echo(f"wrote least-privilege storage optimization policy to {path}")
+
+
 @app.command("analyze")
 def analyze(
     config_path: ConfigPathOption = Path("config.yaml"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run analytics for a lens (FinOps, latency, prompts, and RAG are implemented)."""
+    """Run analytics for a lens (FinOps, latency, prompts, RAG, and storage are implemented)."""
     container = _build_container(config_path)
     registry = build_analytics_registry(container.config)
     engine = registry.get(lens)

@@ -15,6 +15,7 @@ from aws_ops_daemon.api.schemas import (
     PromptAnalyticsSummaryResponse,
     RagAnalyticsSummaryResponse,
     StatusResponse,
+    StorageOptimizationSummaryResponse,
 )
 from aws_ops_daemon.collectors import build_collector_registry
 from aws_ops_daemon.di import ApplicationContainer
@@ -24,6 +25,7 @@ from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
 from aws_ops_daemon.recommendations.base import StubRecommendationRule
 from aws_ops_daemon.analytics.base import StubAnalyticsEngine
 from aws_ops_daemon.collectors.base import StubCollector
@@ -141,6 +143,23 @@ def create_app(container: ApplicationContainer) -> FastAPI:
                 message="No RAG analytics snapshots have been persisted yet."
             )
         return RagAnalyticsSummaryResponse(
+            snapshot_id=str(latest["snapshot_id"]),
+            created_at=str(latest["created_at"]),
+            state=str(latest["state"]),
+            summary=str(latest["summary"]),
+            metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
+        )
+
+    @app.get("/storage/latest", response_model=StorageOptimizationSummaryResponse)
+    def storage_latest() -> StorageOptimizationSummaryResponse:
+        repository = StorageOptimizationRepository(container.config.storage.sqlite_path)
+        repository.initialize()
+        latest = repository.latest_summary()
+        if latest is None:
+            return StorageOptimizationSummaryResponse(
+                message="No storage optimization snapshots have been persisted yet."
+            )
+        return StorageOptimizationSummaryResponse(
             snapshot_id=str(latest["snapshot_id"]),
             created_at=str(latest["created_at"]),
             state=str(latest["state"]),

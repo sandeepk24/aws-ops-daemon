@@ -5,6 +5,7 @@ from aws_ops_daemon.analytics.bedrock_finops import BedrockFinOpsAnalyticsEngine
 from aws_ops_daemon.analytics.latency import LatencyAnalysisAnalyticsEngine
 from aws_ops_daemon.analytics.prompts import PromptAnalyticsEngine
 from aws_ops_daemon.analytics.rag import RagOptimizationAnalyticsEngine
+from aws_ops_daemon.analytics.storage_opt import StorageOptimizationAnalyticsEngine
 from aws_ops_daemon.config.models import AppConfig
 
 
@@ -16,4 +17,5 @@ def build_analytics_registry(config: AppConfig | None = None) -> dict[str, Analy
         "prompt_analytics": PromptAnalyticsEngine(config=config),
         "rag_optimization": RagOptimizationAnalyticsEngine(config=config),
         "latency_analysis": LatencyAnalysisAnalyticsEngine(config=config),
+        "storage_optimization": StorageOptimizationAnalyticsEngine(config=config),
     }

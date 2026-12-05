@@ -8,6 +8,7 @@ const navItems = [
   { path: "/prompts", label: "Prompts" },
   { path: "/rag", label: "RAG" },
   { path: "/latency", label: "Latency" },
+  { path: "/storage", label: "Storage" },
 ];
 
 export function App(): JSX.Element {
@@ -15,7 +16,7 @@ export function App(): JSX.Element {
     <div className="app-shell">
       <header>
         <h1>aws-ops-daemon</h1>
-        <p>AWS AI Lens scaffold for Bedrock FinOps, AgentOps, prompts, RAG, and latency.</p>
+        <p>AWS AI Lens scaffold for Bedrock FinOps, AgentOps, prompts, RAG, latency, and storage.</p>
       </header>
       <nav>
         {navItems.map((item) => (
@@ -78,6 +79,16 @@ export function App(): JSX.Element {
                 lens="latency_analysis"
                 title="Latency Analysis"
                 description="Latency distribution and bottleneck analysis placeholder."
+              />
+            }
+          />
+          <Route
+            path="/storage"
+            element={
+              <LensPage
+                lens="storage_optimization"
+                title="Storage Optimization"
+                description="AI S3 and vector-store footprint, lifecycle, and right-sizing placeholder."
               />
             }
           />
