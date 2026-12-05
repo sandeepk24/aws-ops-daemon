@@ -1,0 +1,9 @@
+---
+description: Enforce modular backend boundaries for aws-ops-daemon.
+globs:
+  - "src/aws_ops_daemon/**/*.py"
+alwaysApply: true
+---
+- Keep AWS collection code out of analytics, recommendations, and API modules.
+- Favor typed Pydantic models, protocols, and repository interfaces over untyped dict flows.
+- Preserve read-only defaults and explicit feature flags for any operation that could write data or invoke an LLM.

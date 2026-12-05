@@ -1,0 +1,9 @@
+---
+description: Keep the frontend aligned with typed API contracts and placeholder-safe empty states.
+globs:
+  - "frontend/src/**/*.{ts,tsx}"
+alwaysApply: true
+---
+- Use shared API-facing TypeScript types for lens views where practical.
+- Render explicit empty, partial, missing, and error states instead of assuming data availability.
+- Keep frontend pages functional with mock or placeholder API data until backend collectors exist.
