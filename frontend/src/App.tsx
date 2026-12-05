@@ -1,99 +1,219 @@
 import { NavLink, Route, Routes } from "react-router-dom";
 
-import { LensPage } from "./pages/LensPage";
+import { AuthBar } from "./components/AuthBar";
+import { DashboardView } from "./components/DashboardView";
+import { FilterBar } from "./components/FilterBar";
+import { DrilldownPage } from "./pages/DrilldownPage";
+import { AuthProvider } from "./state/AuthContext";
+import { FiltersProvider } from "./state/FiltersContext";
 
 const navItems = [
-  { path: "/", label: "FinOps" },
-  { path: "/agentops", label: "AgentOps" },
-  { path: "/prompts", label: "Prompts" },
-  { path: "/rag", label: "RAG" },
-  { path: "/latency", label: "Latency" },
-  { path: "/storage", label: "Storage" },
+  { path: "/", label: "Executive Overview" },
+  { path: "/models", label: "Model Cost Explorer" },
+  { path: "/applications", label: "Application Analytics" },
+  { path: "/users", label: "User Analytics" },
+  { path: "/prompts", label: "Prompt Analytics" },
+  { path: "/agents", label: "Agent Execution" },
+  { path: "/latency", label: "Latency & Performance" },
+  { path: "/rag", label: "Knowledge Base / RAG" },
+  { path: "/storage", label: "S3 & Vector Storage" },
+  { path: "/anomalies", label: "Cost Anomalies" },
+  { path: "/recommendations", label: "Recommendations" },
+  { path: "/simulator", label: "Savings Simulator" },
+  { path: "/graph", label: "Dependency Graph" },
+  { path: "/coverage", label: "Data Coverage" },
+  { path: "/drilldown", label: "Cost Drill-down" },
 ];
 
 export function App(): JSX.Element {
   return (
-    <div className="app-shell">
-      <header>
-        <h1>aws-ops-daemon</h1>
-        <p>AWS AI Lens scaffold for Bedrock FinOps, AgentOps, prompts, RAG, latency, and storage.</p>
-      </header>
-      <nav>
-        {navItems.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
-            end={item.path === "/"}
-          >
-            {item.label}
-          </NavLink>
-        ))}
-      </nav>
-      <main>
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <LensPage
-                lens="bedrock_finops"
-                title="Bedrock FinOps"
-                description="Cost, token-efficiency, and throughput posture dashboard placeholder."
+    <AuthProvider>
+      <FiltersProvider>
+        <div className="app-shell">
+          <header>
+            <h1>AWS AI Lens</h1>
+            <p>
+              FinOps, AgentOps, prompts, RAG, latency, and storage — actual vs estimated costs,
+              missing-data states, and projected recommendations (never auto-applied).
+            </p>
+          </header>
+          <AuthBar />
+          <FilterBar />
+          <nav>
+            {navItems.map((item) => (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+                end={item.path === "/"}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <main>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <DashboardView
+                    view="overview"
+                    title="Executive Overview"
+                    description="Cross-lens spend posture with explicitly labeled actual and estimated costs."
+                    exportView="overview"
+                    enableDrilldown
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="/agentops"
-            element={
-              <LensPage
-                lens="agentops"
-                title="AgentOps"
-                description="Agent execution and tool-use monitoring placeholder."
+              <Route
+                path="/models"
+                element={
+                  <DashboardView
+                    view="models"
+                    title="Model Cost Explorer"
+                    description="Spend and usage by model with cost-basis labels."
+                    exportView="models"
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="/prompts"
-            element={
-              <LensPage
-                lens="prompt_analytics"
-                title="Prompt Analytics"
-                description="Prompt quality and prompt-to-outcome analysis placeholder."
+              <Route
+                path="/applications"
+                element={
+                  <DashboardView
+                    view="applications"
+                    title="Application Analytics"
+                    description="Application and environment attribution from FinOps tags."
+                    exportView="applications"
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="/rag"
-            element={
-              <LensPage
-                lens="rag_optimization"
-                title="RAG Optimization"
-                description="Retrieval quality and context-efficiency analysis placeholder."
+              <Route
+                path="/users"
+                element={
+                  <DashboardView
+                    view="users"
+                    title="User Analytics"
+                    description="Pseudonymous HMAC fingerprints only — shared roles never become end-user identities."
+                    exportView="users"
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="/latency"
-            element={
-              <LensPage
-                lens="latency_analysis"
-                title="Latency Analysis"
-                description="Latency distribution and bottleneck analysis placeholder."
+              <Route
+                path="/prompts"
+                element={
+                  <DashboardView
+                    view="prompts"
+                    title="Prompt Analytics"
+                    description="Restricted prompt/template analytics. Raw prompts are never returned."
+                    exportView="prompts"
+                    requirePromptAccess
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="/storage"
-            element={
-              <LensPage
-                lens="storage_optimization"
-                title="Storage Optimization"
-                description="AI S3 and vector-store footprint, lifecycle, and right-sizing placeholder."
+              <Route
+                path="/agents"
+                element={
+                  <DashboardView
+                    view="agents"
+                    title="Agent Execution Analytics"
+                    description="Agent traces, estimated spend, incomplete traces, and latency waterfalls."
+                    exportView="agents"
+                  />
+                }
               />
-            }
-          />
-        </Routes>
-      </main>
-    </div>
+              <Route
+                path="/latency"
+                element={
+                  <DashboardView
+                    view="latency"
+                    title="Latency and Performance"
+                    description="Percentiles and error rates without fabricating global averages."
+                    exportView="latency"
+                  />
+                }
+              />
+              <Route
+                path="/rag"
+                element={
+                  <DashboardView
+                    view="rag"
+                    title="Knowledge Base and RAG Analytics"
+                    description="Retrieval context size, empty rates, and estimated RAG spend."
+                    exportView="rag"
+                  />
+                }
+              />
+              <Route
+                path="/storage"
+                element={
+                  <DashboardView
+                    view="storage"
+                    title="S3 and Vector Storage"
+                    description="AI artifact and vector backend footprint with reclaimable estimates."
+                    exportView="storage"
+                  />
+                }
+              />
+              <Route
+                path="/anomalies"
+                element={
+                  <DashboardView
+                    view="anomalies"
+                    title="Cost Anomalies"
+                    description="Growth spikes, expensive models, and idle capacity signals."
+                    exportView="anomalies"
+                  />
+                }
+              />
+              <Route
+                path="/recommendations"
+                element={
+                  <DashboardView
+                    view="recommendations"
+                    title="Recommendations"
+                    description="Deterministic YAML findings with confidence and projected savings ranges — never guaranteed."
+                    exportView="recommendations"
+                  />
+                }
+              />
+              <Route
+                path="/simulator"
+                element={
+                  <DashboardView
+                    view="simulator"
+                    title="Savings Simulator"
+                    description="What-if model, token, cache, agent, and RAG scenarios. Do not stack with allocated findings."
+                    exportView="simulator"
+                  />
+                }
+              />
+              <Route
+                path="/graph"
+                element={
+                  <DashboardView
+                    view="graph"
+                    title="Resource Dependency Graph"
+                    description="Inventory edges with confirmed vs inferred confidence."
+                    exportView="graph"
+                  />
+                }
+              />
+              <Route
+                path="/coverage"
+                element={
+                  <DashboardView
+                    view="coverage"
+                    title="Data Coverage and Configuration"
+                    description="Lens snapshot coverage, read-only posture, and auth/demo configuration."
+                    exportView="coverage"
+                  />
+                }
+              />
+              <Route path="/drilldown" element={<DrilldownPage />} />
+            </Routes>
+          </main>
+        </div>
+      </FiltersProvider>
+    </AuthProvider>
   );
 }
