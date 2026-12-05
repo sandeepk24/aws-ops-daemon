@@ -240,3 +240,12 @@ recommendation_engine:
 api:
   host: 127.0.0.1
   port: 8080
+  # When true, require Bearer tokens from AWS_OPS_DAEMON_API_TOKENS env (never put tokens in YAML).
+  auth_enabled: false
+  # When true, dashboard APIs return clearly labeled SYNTHETIC DEMO data instead of snapshots.
+  demo_mode: false
+  cors_origins:
+    - http://127.0.0.1:5173
+    - http://localhost:5173
+  default_page_size: 25
+  max_page_size: 200

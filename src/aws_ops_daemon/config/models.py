@@ -127,12 +127,25 @@ class FeatureFlags(BaseModel):
 
 
 class ApiSettings(BaseModel):
-    """HTTP server settings."""
+    """HTTP server and dashboard API settings.
+
+    API tokens are never stored in YAML. Load them from the
+    ``AWS_OPS_DAEMON_API_TOKENS`` environment variable (JSON array of
+    ``{username, token, role}`` objects) when ``auth_enabled`` is true.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     host: str = "127.0.0.1"
     port: int = Field(default=8080, ge=1, le=65535)
+    auth_enabled: bool = False
+    # Separately labeled synthetic demo responses (never mixed into unlabeled real data).
+    demo_mode: bool = False
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173"]
+    )
+    default_page_size: int = Field(default=25, ge=1, le=200)
+    max_page_size: int = Field(default=200, ge=1, le=1000)
 
 
 class CurAthenaSettings(BaseModel):
