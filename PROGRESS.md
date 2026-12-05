@@ -392,6 +392,15 @@ aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json
 - Auth/RBAC via env tokens; labeled synthetic demo mode
 - React pages with sortable/paginated tables, trend charts, waterfalls, cost-basis badges, CSV/JSON/Markdown export
 
+## 16c. Phase L — Production deploy + scheduled collection
+
+- `ops.*` config: frequencies, Athena/CW/CE budgets, lock/checkpoint/report dirs
+- Single-writer flock, incremental checkpoints, atomic publish, failure recovery
+- `ai-lens` CLI: validate, discover, collect, analyze, recommend, report, serve, doctor
+- Docker/Compose, validate-env/deploy/backup scripts, cron + Bamboo specs
+- Daily anomaly + weekly optimization reports (projected savings never guaranteed)
+- Docs: `docs/DEPLOYMENT.md`
+
 ## 17. Still not built (next candidates)
 
 - Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)

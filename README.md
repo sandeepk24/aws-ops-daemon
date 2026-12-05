@@ -18,6 +18,9 @@ Inventory discovery, Bedrock FinOps, AgentOps, latency analysis, prompt/invocati
 - Explicit feature flags for write actions and LLM calls
 - Typed schemas and explicit missing-data states
 - Modular Python backend with a React frontend
+- Production `ai-lens` CLI with locked, checkpointed collection on Linux build servers (IAM role only)
+
+See `docs/DEPLOYMENT.md` for Docker/Compose, cron, Bamboo, backups, and recovery.
 
 ## Repository Layout
 
