@@ -56,12 +56,11 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
    `aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json`
 10. Start the API:
    `aws-ops-daemon serve --config config.yaml`
+11. Open the React dashboard (proxies `/api` to the API):
+   `cd frontend && npm install && npm run dev`
+12. Optional synthetic demo: enable the **Synthetic demo mode** toggle in the UI (`?demo=true`) or set `api.demo_mode: true`. Demo payloads are always labeled `SYNTHETIC DEMO DATA`.
 
-For the frontend:
-
-1. `cd frontend`
-2. `npm install`
-3. `npm run dev`
+Dashboard auth (optional): set `api.auth_enabled: true` and export `AWS_OPS_DAEMON_API_TOKENS` as a JSON array of `{username, token, role}` (`viewer` | `analyst` | `prompt_reader` | `admin`). Prompt analytics requires `prompt_reader` or `admin`.
 
 ## Inventory Module
 
@@ -89,6 +88,7 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - RAG analytics never starts ingestion or RetrieveAndGenerate; evaluation Retrieve is opt-in and budget-limited.
 - Storage optimization prefers S3 Inventory/Storage Lens, never deletes AWS resources, and never downloads source documents unless explicitly authorized.
 - The recommendation engine never claims guaranteed savings, never auto-applies remediations, and allocates overlapping findings through exclusivity-group budgets.
+- The dashboard API labels actual vs estimated vs projected vs missing costs, supports CSV/JSON/Markdown exports, and keeps synthetic demo mode separate from live snapshots.
 
 ## Application telemetry SDK
 

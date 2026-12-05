@@ -29,6 +29,7 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Application telemetry SDK changes belong in `packages/bedrock_telemetry` and must remain fail-open (never break caller retries/responses).
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 - Deterministic recommendation engine rules live in versioned YAML under `recommendations/rulesets/`; never claim guaranteed savings; never auto-apply remediations; overlapping findings must share exclusivity-group savings budgets.
+- Dashboard API tokens belong in `AWS_OPS_DAEMON_API_TOKENS` (never YAML); prompt analytics is role-gated; synthetic demo responses must stay explicitly labeled and separate from live snapshot data.
 
 ## Working Conventions
 

@@ -385,11 +385,18 @@ aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json
 
 ---
 
+## 16b. Phase K — Dashboard API + React UI
+
+- `/api/v1` dashboard: overview, models, applications, users, prompts (restricted), agents, latency, RAG, storage, anomalies, recommendations, simulator, graph, coverage, drill-down, exports
+- Global filters: account, region, environment, application, model, user fingerprint, date range
+- Auth/RBAC via env tokens; labeled synthetic demo mode
+- React pages with sortable/paginated tables, trend charts, waterfalls, cost-basis badges, CSV/JSON/Markdown export
+
 ## 17. Still not built (next candidates)
 
-- Frontend wiring to live API snapshot routes
 - Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)
 - CI workflow, packaging/release automation, deployment manifests
+- Richer canvas/graph visualization beyond edge lists
 
 ---
 

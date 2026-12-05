@@ -112,6 +112,10 @@ Strands Agents, FastAPI, ECS/EKS, AgentCore):
 
 See `packages/bedrock_telemetry/README.md` and `examples/`.
 
+## Dashboard API and UI
+
+FastAPI mounts `/api/v1/*` dashboard routes (auth, filters, fourteen lens views, cost drill-down, exports). The React TypeScript frontend consumes these APIs only — no hardcoded lens metrics. `api.demo_mode` / `demo=true` returns separately labeled synthetic payloads. Bearer tokens come from `AWS_OPS_DAEMON_API_TOKENS` (never YAML). Prompt analytics is role-gated.
+
 ## Data Boundaries
 
 - Collectors own source-specific acquisition contracts.
