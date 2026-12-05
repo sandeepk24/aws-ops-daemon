@@ -314,6 +314,70 @@ class PromptAnalyticsSettings(BaseModel):
     history_message_count_threshold: int = Field(default=40, ge=1)
 
 
+class RagEvaluationSettings(BaseModel):
+    """Optional authorized RAG evaluation (disabled by default).
+
+    Never runs RetrieveAndGenerate. Retrieve is allowed only when explicitly
+    authorized with an approved dataset and a hard query budget.
+    Answer scoring requiring LLM calls also needs ``app.allow_llm_invocations``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    allow_retrieve: bool = False
+    allow_answer_correctness_llm: bool = False
+    approved_dataset_path: Path | None = None
+    max_queries_per_run: int = Field(default=25, ge=1, le=500)
+    top_k_values: list[int] = Field(default_factory=lambda: [3, 5, 10])
+    knowledge_base_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_dataset_when_enabled(self) -> "RagEvaluationSettings":
+        if self.enabled and self.approved_dataset_path is None:
+            raise ValueError("rag.evaluation.enabled requires approved_dataset_path")
+        if self.allow_retrieve and not self.enabled:
+            raise ValueError("rag.evaluation.allow_retrieve requires evaluation.enabled")
+        if self.allow_answer_correctness_llm and not self.enabled:
+            raise ValueError("rag.evaluation.allow_answer_correctness_llm requires evaluation.enabled")
+        return self
+
+
+class RagSettings(BaseModel):
+    """Knowledge Base / RAG analytics settings.
+
+    Collectors discover configuration and analyze passive telemetry only.
+    They must never call StartIngestionJob or RetrieveAndGenerate.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    discover_knowledge_bases: bool = True
+    discover_ingestion_jobs: bool = True
+    cloudwatch_metrics_enabled: bool = True
+    passive_logs_enabled: bool = True
+    xray_traces_enabled: bool = False
+    preferred_metric_namespaces: list[str] = Field(
+        default_factory=lambda: [
+            "AWS/Bedrock/KnowledgeBases",
+            "AWS/Bedrock/KnowledgeBase",
+            "AWS/Bedrock",
+        ]
+    )
+    max_query_window_hours: int = Field(default=24 * 7, ge=1, le=24 * 30)
+    max_ingestion_jobs_per_data_source: int = Field(default=50, ge=1, le=500)
+    max_metric_queries_per_run: int = Field(default=120, ge=1, le=1000)
+    max_log_events_per_run: int = Field(default=2000, ge=1, le=100_000)
+    incremental: bool = True
+    repeated_modification_threshold: int = Field(default=3, ge=2)
+    empty_result_rate_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
+    retrieval_failure_rate_threshold: float = Field(default=0.05, ge=0.0, le=1.0)
+    duplicate_chunk_rate_threshold: float = Field(default=0.2, ge=0.0, le=1.0)
+    large_context_token_threshold: int = Field(default=4000, ge=1)
+    default_top_k_assumption: int | None = None
+    evaluation: RagEvaluationSettings = Field(default_factory=RagEvaluationSettings)
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -327,6 +391,7 @@ class AppConfig(BaseModel):
     finops: FinOpsSettings = Field(default_factory=FinOpsSettings)
     latency: LatencySettings = Field(default_factory=LatencySettings)
     prompts: PromptAnalyticsSettings = Field(default_factory=PromptAnalyticsSettings)
+    rag: RagSettings = Field(default_factory=RagSettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":

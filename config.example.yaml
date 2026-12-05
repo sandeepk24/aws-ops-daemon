@@ -149,6 +149,36 @@ prompts:
   system_prompt_growth_chars_threshold: 8000
   history_message_count_threshold: 40
 
+rag:
+  discover_knowledge_bases: true
+  discover_ingestion_jobs: true
+  cloudwatch_metrics_enabled: true
+  passive_logs_enabled: true
+  xray_traces_enabled: false
+  preferred_metric_namespaces:
+    - AWS/Bedrock/KnowledgeBases
+    - AWS/Bedrock/KnowledgeBase
+    - AWS/Bedrock
+  max_query_window_hours: 168
+  max_ingestion_jobs_per_data_source: 50
+  max_metric_queries_per_run: 120
+  max_log_events_per_run: 2000
+  incremental: true
+  repeated_modification_threshold: 3
+  empty_result_rate_threshold: 0.15
+  retrieval_failure_rate_threshold: 0.05
+  duplicate_chunk_rate_threshold: 0.2
+  large_context_token_threshold: 4000
+  default_top_k_assumption: null
+  evaluation:
+    enabled: false
+    allow_retrieve: false
+    allow_answer_correctness_llm: false
+    approved_dataset_path: null
+    max_queries_per_run: 25
+    top_k_values: [3, 5, 10]
+    knowledge_base_ids: []
+
 api:
   host: 127.0.0.1
   port: 8080
