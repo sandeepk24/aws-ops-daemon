@@ -1,11 +1,19 @@
 """FastAPI application factory."""
 
-from __future__ import annotations
+from typing import Annotated
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from aws_ops_daemon.analytics import build_analytics_registry
+from aws_ops_daemon.analytics.base import StubAnalyticsEngine
+from aws_ops_daemon.api.auth import (
+    AuthUser,
+    DashboardRole,
+    make_auth_dependency,
+    require_prompt_access,
+    require_role,
+)
 from aws_ops_daemon.api.dashboard import create_dashboard_router
 from aws_ops_daemon.api.schemas import (
     AgentOpsSummaryResponse,
@@ -24,24 +32,27 @@ from aws_ops_daemon.api.schemas import (
     StorageOptimizationSummaryResponse,
 )
 from aws_ops_daemon.collectors import build_collector_registry
+from aws_ops_daemon.collectors.base import StubCollector
 from aws_ops_daemon.di import ApplicationContainer
 from aws_ops_daemon.finops.repository import FinOpsRepository
 from aws_ops_daemon.inventory.repository import InventoryRepository
 from aws_ops_daemon.latency.repository import LatencyRepository
-from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.agentops.repository import AgentOpsRepository
+from aws_ops_daemon.prompts.redaction import install_prompt_log_filter
+from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.recommendations.base import StubRecommendationRule
 from aws_ops_daemon.recommendations.engine.context import build_context
 from aws_ops_daemon.recommendations.engine.service import RecommendationEngineService
 from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
-from aws_ops_daemon.recommendations.base import StubRecommendationRule
-from aws_ops_daemon.analytics.base import StubAnalyticsEngine
-from aws_ops_daemon.collectors.base import StubCollector
 
 
 def create_app(container: ApplicationContainer) -> FastAPI:
     """Create the FastAPI application."""
+    # Block prompt/response payload dumps on the API process logger tree.
+    install_prompt_log_filter("aws_ops_daemon")
+
     app = FastAPI(title=container.config.app.name)
     app.add_middleware(
         CORSMiddleware,
@@ -51,13 +62,15 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "Accept"],
     )
     app.include_router(create_dashboard_router(container))
+    auth = make_auth_dependency(container.config.api)
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         return HealthResponse(status="ok", app_name=container.config.app.name)
 
     @app.get("/config/status", response_model=ConfigStatusResponse)
-    def config_status() -> ConfigStatusResponse:
+    def config_status(user: Annotated[AuthUser, Depends(auth)]) -> ConfigStatusResponse:
+        require_role(user, DashboardRole.VIEWER)
         enabled_accounts = sum(1 for account in container.config.aws.accounts if account.enabled)
         return ConfigStatusResponse(
             read_only=container.config.app.read_only,
@@ -67,7 +80,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/status", response_model=StatusResponse)
-    def status() -> StatusResponse:
+    def status(user: Annotated[AuthUser, Depends(auth)]) -> StatusResponse:
+        require_role(user, DashboardRole.VIEWER)
         collector_registry = build_collector_registry(container.config)
         analytics_registry = build_analytics_registry(container.config)
         recommendation_registry = build_recommendation_registry()
@@ -90,7 +104,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         return StatusResponse(lenses=lenses)
 
     @app.get("/inventory/latest", response_model=InventorySummaryResponse)
-    def inventory_latest() -> InventorySummaryResponse:
+    def inventory_latest(user: Annotated[AuthUser, Depends(auth)]) -> InventorySummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = InventoryRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_snapshot_summary()
@@ -104,7 +119,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/finops/latest", response_model=FinOpsSummaryResponse)
-    def finops_latest() -> FinOpsSummaryResponse:
+    def finops_latest(user: Annotated[AuthUser, Depends(auth)]) -> FinOpsSummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = FinOpsRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -119,7 +135,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/latency/latest", response_model=LatencySummaryResponse)
-    def latency_latest() -> LatencySummaryResponse:
+    def latency_latest(user: Annotated[AuthUser, Depends(auth)]) -> LatencySummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = LatencyRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -134,7 +151,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/prompts/latest", response_model=PromptAnalyticsSummaryResponse)
-    def prompts_latest() -> PromptAnalyticsSummaryResponse:
+    def prompts_latest(user: Annotated[AuthUser, Depends(auth)]) -> PromptAnalyticsSummaryResponse:
+        require_prompt_access(user)
         repository = PromptAnalyticsRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -151,7 +169,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/rag/latest", response_model=RagAnalyticsSummaryResponse)
-    def rag_latest() -> RagAnalyticsSummaryResponse:
+    def rag_latest(user: Annotated[AuthUser, Depends(auth)]) -> RagAnalyticsSummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = RagAnalyticsRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -168,7 +187,10 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/storage/latest", response_model=StorageOptimizationSummaryResponse)
-    def storage_latest() -> StorageOptimizationSummaryResponse:
+    def storage_latest(
+        user: Annotated[AuthUser, Depends(auth)],
+    ) -> StorageOptimizationSummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = StorageOptimizationRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -185,7 +207,8 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/agentops/latest", response_model=AgentOpsSummaryResponse)
-    def agentops_latest() -> AgentOpsSummaryResponse:
+    def agentops_latest(user: Annotated[AuthUser, Depends(auth)]) -> AgentOpsSummaryResponse:
+        require_role(user, DashboardRole.VIEWER)
         repository = AgentOpsRepository(container.config.storage.sqlite_path)
         repository.initialize()
         latest = repository.latest_summary()
@@ -202,7 +225,10 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         )
 
     @app.get("/recommendations/ruleset", response_model=RecommendationRulesetResponse)
-    def recommendations_ruleset() -> RecommendationRulesetResponse:
+    def recommendations_ruleset(
+        user: Annotated[AuthUser, Depends(auth)],
+    ) -> RecommendationRulesetResponse:
+        require_role(user, DashboardRole.VIEWER)
         service = RecommendationEngineService(
             settings=container.config.recommendation_engine
         )
@@ -220,7 +246,9 @@ def create_app(container: ApplicationContainer) -> FastAPI:
     @app.post("/recommendations/evaluate", response_model=RecommendationEvaluateResponse)
     def recommendations_evaluate(
         body: RecommendationEvaluateRequest,
+        user: Annotated[AuthUser, Depends(auth)],
     ) -> RecommendationEvaluateResponse:
+        require_role(user, DashboardRole.ANALYST)
         service = RecommendationEngineService(
             settings=container.config.recommendation_engine
         )

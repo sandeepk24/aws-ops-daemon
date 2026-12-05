@@ -686,15 +686,19 @@ class DashboardService:
             filters=filters,
             pagination=pagination,
             rows=rows,
-            kpis=[
-                CostAmount(
-                    amount_usd=float(metrics["p95_ms"]) if "p95_ms" in metrics else None,
-                    basis="actual",
-                    label="P95 latency ms (not a dollar cost)",
-                )
-            ],
+            kpis=[],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
-            notes=["Percentiles are never fabricated by averaging series percentiles."],
+            details={
+                "p95_ms": metrics.get("p95_ms"),
+                "p50_ms": metrics.get("p50_ms"),
+                "p99_ms": metrics.get("p99_ms"),
+                "unit": "milliseconds",
+                "note": "Latency percentiles are not USD costs and are never labeled as dollar amounts.",
+            },
+            notes=[
+                "Percentiles are never fabricated by averaging series percentiles.",
+                "Latency KPIs are reported in details as milliseconds, not CostAmount USD fields.",
+            ],
         )
 
     def rag(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
@@ -884,10 +888,15 @@ class DashboardService:
                 "finding_id": f.finding_id,
                 "severity": f.severity.value,
                 "title": f.title,
+                "affected_resource": f.affected_resource,
+                "measurement_period": f.measurement_period,
+                "calculation_method": f.calculation_method,
+                "observed_evidence": f.observed_evidence,
                 "projected_savings_low": f.projected_savings_usd_low,
                 "projected_savings_high": f.projected_savings_usd_high,
                 "confidence": f.confidence.value,
                 "savings_guaranteed": False,
+                "unsupported_conclusion": f.unsupported_conclusion,
             }
             for f in report.findings
         ]

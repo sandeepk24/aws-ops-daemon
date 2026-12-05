@@ -67,7 +67,8 @@ def _token_digest(token: str) -> bytes:
 
 def resolve_bearer_user(authorization: str | None, settings: ApiSettings) -> AuthUser:
     if not settings.auth_enabled:
-        return AuthUser(username="anonymous", role=DashboardRole.ADMIN, auth_enabled=False)
+        # Auth-off is local/dev only: grant analyst (not admin) so prompt bodies stay gated.
+        return AuthUser(username="anonymous", role=DashboardRole.ANALYST, auth_enabled=False)
 
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(
@@ -103,6 +104,9 @@ def require_role(user: AuthUser, minimum: DashboardRole) -> None:
 
 
 def require_prompt_access(user: AuthUser) -> None:
+    # When auth is disabled, prompt analytics remains available for local demo only.
+    if not user.auth_enabled:
+        return
     if user.role not in PROMPT_ACCESS_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
