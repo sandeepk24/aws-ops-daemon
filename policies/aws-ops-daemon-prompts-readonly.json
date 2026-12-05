@@ -1,0 +1,41 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AwsOpsDaemonPromptAnalyticsReads",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock:GetModelInvocationLoggingConfiguration",
+        "logs:DescribeLogGroups",
+        "logs:FilterLogEvents",
+        "logs:GetQueryResults",
+        "logs:StartQuery",
+        "logs:StopQuery",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AwsOpsDaemonPromptAnalyticsAssumeRoles",
+      "Effect": "Allow",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/aws-ops-daemon-readonly"
+      ]
+    },
+    {
+      "Sid": "AwsOpsDaemonPromptAnalyticsS3Placeholder",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::REPLACE_WITH_APPROVED_INVOCATION_LOG_BUCKET",
+        "arn:aws:s3:::REPLACE_WITH_APPROVED_INVOCATION_LOG_BUCKET/*"
+      ]
+    }
+  ]
+}
