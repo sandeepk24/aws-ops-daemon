@@ -42,3 +42,15 @@ class StatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     lenses: list[LensStatusItem]
+
+
+class InventorySummaryResponse(BaseModel):
+    """Latest inventory snapshot summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: str | None = None
+    created_at: str | None = None
+    state: str | None = None
+    summary: dict[str, object] | None = None
+    message: str | None = None
