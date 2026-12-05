@@ -38,9 +38,16 @@ telemetry = [
 
 [project.scripts]
 aws-ops-daemon = "aws_ops_daemon.cli.main:app"
+ai-lens = "aws_ops_daemon.cli.ai_lens:app"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/aws_ops_daemon"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/aws_ops_daemon/recommendations/rulesets" = "aws_ops_daemon/recommendations/rulesets"
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "packages/bedrock_telemetry/src"]
