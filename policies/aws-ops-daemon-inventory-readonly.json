@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AwsOpsDaemonInventoryReads",
+      "Effect": "Allow",
+      "Action": [
+        "aoss:BatchGetCollection",
+        "aoss:ListCollections",
+        "aoss:ListTagsForResource",
+        "bedrock-agentcore:GetAgentRuntime",
+        "bedrock-agentcore:GetGateway",
+        "bedrock-agentcore:GetMemory",
+        "bedrock-agentcore:ListAgentRuntimes",
+        "bedrock-agentcore:ListGateways",
+        "bedrock-agentcore:ListMemories",
+        "bedrock-agentcore:ListTagsForResource",
+        "bedrock:GetAgent",
+        "bedrock:GetDataSource",
+        "bedrock:GetInferenceProfile",
+        "bedrock:GetKnowledgeBase",
+        "bedrock:GetModelInvocationLoggingConfiguration",
+        "bedrock:ListAgentAliases",
+        "bedrock:ListAgentKnowledgeBases",
+        "bedrock:ListAgentVersions",
+        "bedrock:ListAgents",
+        "bedrock:ListCustomModels",
+        "bedrock:ListDataSources",
+        "bedrock:ListFoundationModels",
+        "bedrock:ListInferenceProfiles",
+        "bedrock:ListKnowledgeBases",
+        "bedrock:ListProvisionedModelThroughputs",
+        "bedrock:ListTagsForResource",
+        "s3:GetBucketTagging",
+        "s3vectors:ListVectorBuckets",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AwsOpsDaemonAssumeConfiguredRoles",
+      "Effect": "Allow",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::111122223333:role/aws-ops-daemon-readonly",
+        "arn:aws:iam::444455556666:role/aws-ops-daemon-readonly"
+      ]
+    }
+  ]
+}
