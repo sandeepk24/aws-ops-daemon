@@ -1,0 +1,90 @@
+# Bamboo Specs (YAML) sketch for AWS AI Lens scheduled jobs on the build server.
+# Import via Bamboo Specs repositories. Jobs assume the agent already has:
+# - IAM instance/role credentials (no static keys in Bamboo variables)
+# - Repository checked out at ${bamboo.build.working.directory}
+# - Python 3.12+ venv with `pip install -e .`
+
+---
+version: 2
+plan:
+  project-key: AILENS
+  key: OPS
+  name: AWS AI Lens scheduled ops
+
+stages:
+  - Validate:
+      jobs:
+        - ValidateEnv
+  - Collect:
+      jobs:
+        - CollectDue
+  - Report:
+      jobs:
+        - DailyAnomaly
+        - WeeklyOptimization
+
+ValidateEnv:
+  key: VAL
+  tasks:
+    - script: |
+        set -euo pipefail
+        python3 -m venv .venv
+        . .venv/bin/activate
+        pip install -e .
+        ./deploy/scripts/validate-env.sh "${bamboo.AI_LENS_CONFIG_PATH:-config.yaml}"
+  requirements:
+    - linux
+    - iam-role
+
+CollectDue:
+  key: COL
+  tasks:
+    - script: |
+        set -euo pipefail
+        . .venv/bin/activate
+        ai-lens collect --config "${bamboo.AI_LENS_CONFIG_PATH:-config.yaml}"
+  requirements:
+    - linux
+    - iam-role
+  artifacts:
+    - name: collect-run-logs
+      pattern: data/published/runs/**
+      shared: true
+
+DailyAnomaly:
+  key: RPTD
+  tasks:
+    - script: |
+        set -euo pipefail
+        . .venv/bin/activate
+        # Bamboo cron/schedule should fire daily; command is idempotent.
+        ai-lens report --config "${bamboo.AI_LENS_CONFIG_PATH:-config.yaml}" --type daily-anomaly
+  requirements:
+    - linux
+    - iam-role
+  artifacts:
+    - name: daily-anomaly-reports
+      pattern: data/published/daily/**
+      shared: true
+
+WeeklyOptimization:
+  key: RPTW
+  tasks:
+    - script: |
+        set -euo pipefail
+        . .venv/bin/activate
+        # Gate weekly run inside Bamboo schedule (Mondays).
+        ai-lens report --config "${bamboo.AI_LENS_CONFIG_PATH:-config.yaml}" --type weekly-optimization
+  requirements:
+    - linux
+    - iam-role
+  artifacts:
+    - name: weekly-optimization-reports
+      pattern: data/published/weekly/**
+      shared: true
+
+triggers:
+  - cron: "0 5 * * *"   # daily collect/validate path; refine per-job schedules in Bamboo UI
+variables:
+  AI_LENS_CONFIG_PATH: config.yaml
+  # NEVER store AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY as Bamboo variables.

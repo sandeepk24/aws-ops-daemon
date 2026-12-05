@@ -1,0 +1,72 @@
+# AI Lens on an existing Linux build server.
+# Credentials: DO NOT mount ~/.aws with long-lived keys unless required.
+# Preferred: EC2/instance profile / host IAM role (omit AWS_* static keys).
+
+services:
+  ai-lens-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: aws-ai-lens:local
+    container_name: ai-lens-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      # Optional dashboard tokens JSON — never commit real values.
+      AWS_OPS_DAEMON_API_TOKENS: ${AWS_OPS_DAEMON_API_TOKENS:-}
+      AWS_OPS_DAEMON_PROMPT_HMAC_KEY: ${AWS_OPS_DAEMON_PROMPT_HMAC_KEY:-}
+    volumes:
+      - ../config.yaml:/config/config.yaml:ro
+      - ai_lens_data:/data
+    # Inherit host IAM when running on the build server (Linux):
+    network_mode: bridge
+    command: ["ai-lens", "serve", "--config", "/config/config.yaml"]
+
+  ai-lens-collect:
+    image: aws-ai-lens:local
+    profiles: ["jobs"]
+    environment:
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+    volumes:
+      - ../config.yaml:/config/config.yaml:ro
+      - ai_lens_data:/data
+    command: ["ai-lens", "collect", "--config", "/config/config.yaml"]
+
+  ai-lens-report-daily:
+    image: aws-ai-lens:local
+    profiles: ["jobs"]
+    volumes:
+      - ../config.yaml:/config/config.yaml:ro
+      - ai_lens_data:/data
+    command:
+      [
+        "ai-lens",
+        "report",
+        "--config",
+        "/config/config.yaml",
+        "--type",
+        "daily-anomaly",
+      ]
+
+  ai-lens-report-weekly:
+    image: aws-ai-lens:local
+    profiles: ["jobs"]
+    volumes:
+      - ../config.yaml:/config/config.yaml:ro
+      - ai_lens_data:/data
+    command:
+      [
+        "ai-lens",
+        "report",
+        "--config",
+        "/config/config.yaml",
+        "--type",
+        "weekly-optimization",
+      ]
+
+volumes:
+  ai_lens_data:

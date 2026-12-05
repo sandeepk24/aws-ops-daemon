@@ -1,0 +1,71 @@
+# Copy to the build server as /config/config.yaml for container runs.
+# Paths are rooted at the /data volume. Never put AWS access keys here.
+
+app:
+  name: aws-ops-daemon
+  env: production
+  log_level: INFO
+  read_only: true
+  allow_llm_invocations: false
+
+storage:
+  sqlite_path: /data/aws_ops_daemon.sqlite3
+
+aws:
+  default_region: us-east-1
+  accounts:
+    - name: shared-services
+      account_id: "111122223333"
+      role_arn: arn:aws:iam::111122223333:role/aws-ops-daemon-readonly
+      external_id: null
+      regions:
+        - us-east-1
+      enabled: true
+  collection:
+    incremental: true
+    default_lookback_hours: 24
+    max_parallel_accounts: 2
+    max_parallel_regions: 2
+
+features:
+  bedrock_finops: true
+  agentops: true
+  prompt_analytics: true
+  rag_optimization: true
+  latency_analysis: true
+  storage_optimization: true
+
+finops:
+  cost_explorer_enabled: true
+  pricing_api_enabled: true
+  max_cost_explorer_requests_per_run: 40
+  cur_athena:
+    enabled: false
+    max_queries_per_run: 20
+
+api:
+  host: 0.0.0.0
+  port: 8080
+  auth_enabled: true
+  demo_mode: false
+
+ops:
+  data_dir: /data
+  lock_path: /data/locks/ai-lens.lock
+  checkpoint_dir: /data/checkpoints
+  report_dir: /data/reports
+  staging_dir: /data/staging
+  published_dir: /data/published
+  require_host_iam_credentials: true
+  frequencies:
+    inventory: 24
+    bedrock_finops: 24
+    latency_analysis: 6
+    prompt_analytics: 6
+    rag_optimization: 24
+    storage_optimization: 24
+    agentops: 6
+  budgets:
+    athena_max_queries_per_run: 20
+    cloudwatch_max_metric_queries_per_run: 120
+    cost_explorer_max_requests_per_run: 40

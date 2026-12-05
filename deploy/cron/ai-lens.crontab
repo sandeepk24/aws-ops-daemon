@@ -1,0 +1,23 @@
+# AWS AI Lens — install on the Linux build server crontab (user with IAM role access).
+# Replace /opt/ai-lens with the deploy path. Never export static AWS keys here.
+#
+# SHELL=/bin/bash
+# PATH=/usr/local/bin:/usr/bin:/bin
+# AWS_REGION=us-east-1
+#
+# m h dom mon dow command
+
+# Hourly doctor (readiness; no collection)
+15 * * * * cd /opt/ai-lens && /opt/ai-lens/.venv/bin/ai-lens doctor --config /opt/ai-lens/config.yaml >> /var/log/ai-lens/doctor.log 2>&1
+
+# Collect due lenses every hour (frequency gates inside orchestrator)
+5 * * * * cd /opt/ai-lens && /usr/bin/flock -n /opt/ai-lens/data/locks/cron-collect.lock /opt/ai-lens/.venv/bin/ai-lens collect --config /opt/ai-lens/config.yaml >> /var/log/ai-lens/collect.log 2>&1
+
+# Daily anomaly report at 06:10 UTC
+10 6 * * * cd /opt/ai-lens && /opt/ai-lens/.venv/bin/ai-lens report --config /opt/ai-lens/config.yaml --type daily-anomaly >> /var/log/ai-lens/report-daily.log 2>&1
+
+# Weekly optimization report Monday 07:10 UTC
+10 7 * * 1 cd /opt/ai-lens && /opt/ai-lens/.venv/bin/ai-lens report --config /opt/ai-lens/config.yaml --type weekly-optimization >> /var/log/ai-lens/report-weekly.log 2>&1
+
+# Daily backup at 08:00 UTC
+0 8 * * * /opt/ai-lens/deploy/scripts/backup.sh >> /var/log/ai-lens/backup.log 2>&1
