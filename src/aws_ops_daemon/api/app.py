@@ -10,6 +10,7 @@ from aws_ops_daemon.api.schemas import (
     FinOpsSummaryResponse,
     HealthResponse,
     InventorySummaryResponse,
+    LatencySummaryResponse,
     LensStatusItem,
     StatusResponse,
 )
@@ -17,6 +18,7 @@ from aws_ops_daemon.collectors import build_collector_registry
 from aws_ops_daemon.di import ApplicationContainer
 from aws_ops_daemon.finops.repository import FinOpsRepository
 from aws_ops_daemon.inventory.repository import InventoryRepository
+from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.recommendations.base import StubRecommendationRule
 from aws_ops_daemon.analytics.base import StubAnalyticsEngine
@@ -86,6 +88,21 @@ def create_app(container: ApplicationContainer) -> FastAPI:
         if latest is None:
             return FinOpsSummaryResponse(message="No FinOps snapshots have been persisted yet.")
         return FinOpsSummaryResponse(
+            snapshot_id=str(latest["snapshot_id"]),
+            created_at=str(latest["created_at"]),
+            state=str(latest["state"]),
+            summary=str(latest["summary"]),
+            metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
+        )
+
+    @app.get("/latency/latest", response_model=LatencySummaryResponse)
+    def latency_latest() -> LatencySummaryResponse:
+        repository = LatencyRepository(container.config.storage.sqlite_path)
+        repository.initialize()
+        latest = repository.latest_summary()
+        if latest is None:
+            return LatencySummaryResponse(message="No latency snapshots have been persisted yet.")
+        return LatencySummaryResponse(
             snapshot_id=str(latest["snapshot_id"]),
             created_at=str(latest["created_at"]),
             state=str(latest["state"]),

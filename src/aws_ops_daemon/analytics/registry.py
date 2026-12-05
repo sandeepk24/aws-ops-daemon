@@ -2,6 +2,7 @@
 
 from aws_ops_daemon.analytics.base import AnalyticsEngine, StubAnalyticsEngine
 from aws_ops_daemon.analytics.bedrock_finops import BedrockFinOpsAnalyticsEngine
+from aws_ops_daemon.analytics.latency import LatencyAnalysisAnalyticsEngine
 from aws_ops_daemon.config.models import AppConfig
 
 
@@ -12,5 +13,5 @@ def build_analytics_registry(config: AppConfig | None = None) -> dict[str, Analy
         "agentops": StubAnalyticsEngine("agentops"),
         "prompt_analytics": StubAnalyticsEngine("prompt_analytics"),
         "rag_optimization": StubAnalyticsEngine("rag_optimization"),
-        "latency_analysis": StubAnalyticsEngine("latency_analysis"),
+        "latency_analysis": LatencyAnalysisAnalyticsEngine(config=config),
     }

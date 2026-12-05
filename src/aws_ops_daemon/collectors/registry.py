@@ -16,5 +16,5 @@ def build_collector_registry(config: AppConfig | None = None) -> dict[str, Colle
         "agentops": AgentOpsCollector(),
         "prompt_analytics": PromptAnalyticsCollector(),
         "rag_optimization": RagOptimizationCollector(),
-        "latency_analysis": LatencyAnalysisCollector(),
+        "latency_analysis": LatencyAnalysisCollector(config=config),
     }

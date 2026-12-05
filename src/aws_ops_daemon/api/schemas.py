@@ -67,3 +67,16 @@ class FinOpsSummaryResponse(BaseModel):
     summary: str | None = None
     metrics: dict[str, float] | None = None
     message: str | None = None
+
+
+class LatencySummaryResponse(BaseModel):
+    """Latest latency / model-performance snapshot summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: str | None = None
+    created_at: str | None = None
+    state: str | None = None
+    summary: str | None = None
+    metrics: dict[str, float] | None = None
+    message: str | None = None
