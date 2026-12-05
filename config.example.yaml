@@ -38,6 +38,7 @@ features:
   prompt_analytics: true
   rag_optimization: true
   latency_analysis: true
+  storage_optimization: true
 
 finops:
   cost_explorer_enabled: true
@@ -178,6 +179,31 @@ rag:
     max_queries_per_run: 25
     top_k_values: [3, 5, 10]
     knowledge_base_ids: []
+
+storage_optimization:
+  use_inventory_snapshots: true
+  discover_from_live_apis: true
+  prefer_s3_inventory: true
+  prefer_storage_lens: true
+  allow_list_objects_sample: false
+  allow_download_inventory_reports: true
+  allow_download_source_documents: false
+  max_list_objects_sample: 200
+  max_multipart_uploads_listed: 100
+  max_inventory_report_objects: 20
+  max_metric_queries_per_run: 120
+  max_query_window_hours: 336
+  incremental: true
+  cloudwatch_metrics_enabled: true
+  include_invocation_log_buckets: true
+  include_knowledge_base_buckets: true
+  include_agentcore_linked_storage: true
+  idle_request_rate_threshold: 1.0
+  oversized_utilization_threshold: 0.15
+  noncurrent_version_bytes_threshold: 5000000000
+  incomplete_multipart_count_threshold: 10
+  duplicate_group_min_size: 2
+  require_dependency_validation_for_delete_recs: true
 
 api:
   host: 127.0.0.1

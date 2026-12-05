@@ -123,6 +123,7 @@ class FeatureFlags(BaseModel):
     prompt_analytics: bool = True
     rag_optimization: bool = True
     latency_analysis: bool = True
+    storage_optimization: bool = True
 
 
 class ApiSettings(BaseModel):
@@ -378,6 +379,41 @@ class RagSettings(BaseModel):
     evaluation: RagEvaluationSettings = Field(default_factory=RagEvaluationSettings)
 
 
+class StorageOptimizationSettings(BaseModel):
+    """AI-related S3 and vector-store optimization settings.
+
+    Prefer S3 Inventory and Storage Lens over full-bucket scans. Never download
+    source documents unless explicitly authorized. Never modify or delete AWS
+    resources. Never classify objects unused from LastModified alone.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    use_inventory_snapshots: bool = True
+    discover_from_live_apis: bool = True
+    prefer_s3_inventory: bool = True
+    prefer_storage_lens: bool = True
+    allow_list_objects_sample: bool = False
+    allow_download_inventory_reports: bool = True
+    allow_download_source_documents: bool = False
+    max_list_objects_sample: int = Field(default=200, ge=1, le=5000)
+    max_multipart_uploads_listed: int = Field(default=100, ge=1, le=5000)
+    max_inventory_report_objects: int = Field(default=20, ge=1, le=500)
+    max_metric_queries_per_run: int = Field(default=120, ge=1, le=1000)
+    max_query_window_hours: int = Field(default=24 * 14, ge=1, le=24 * 90)
+    incremental: bool = True
+    cloudwatch_metrics_enabled: bool = True
+    include_invocation_log_buckets: bool = True
+    include_knowledge_base_buckets: bool = True
+    include_agentcore_linked_storage: bool = True
+    idle_request_rate_threshold: float = Field(default=1.0, ge=0.0)
+    oversized_utilization_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
+    noncurrent_version_bytes_threshold: int = Field(default=5_000_000_000, ge=0)
+    incomplete_multipart_count_threshold: int = Field(default=10, ge=0)
+    duplicate_group_min_size: int = Field(default=2, ge=2)
+    require_dependency_validation_for_delete_recs: bool = True
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -392,6 +428,9 @@ class AppConfig(BaseModel):
     latency: LatencySettings = Field(default_factory=LatencySettings)
     prompts: PromptAnalyticsSettings = Field(default_factory=PromptAnalyticsSettings)
     rag: RagSettings = Field(default_factory=RagSettings)
+    storage_optimization: StorageOptimizationSettings = Field(
+        default_factory=StorageOptimizationSettings
+    )
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":

@@ -1,0 +1,73 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AwsOpsDaemonStorageOptReads",
+      "Effect": "Allow",
+      "Action": [
+        "aoss:BatchGetCollection",
+        "aoss:ListCollections",
+        "aoss:ListLifecyclePolicies",
+        "bedrock:GetDataSource",
+        "bedrock:GetKnowledgeBase",
+        "bedrock:GetModelInvocationLoggingConfiguration",
+        "bedrock:ListDataSources",
+        "bedrock:ListKnowledgeBases",
+        "cloudwatch:GetMetricData",
+        "cloudwatch:ListMetrics",
+        "es:DescribeDomain",
+        "es:ListDomainNames",
+        "rds:DescribeDBClusters",
+        "rds:DescribeDBInstances",
+        "s3:GetBucketLocation",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:GetInventoryConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetObject",
+        "s3:GetObjectAttributes",
+        "s3:GetObjectTagging",
+        "s3:GetStorageLensConfiguration",
+        "s3:ListAllMyBuckets",
+        "s3:ListBucket",
+        "s3:ListBucketVersions",
+        "s3:ListMultipartUploadParts",
+        "s3:ListStorageLensConfigurations",
+        "s3vectors:ListVectorBuckets",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AwsOpsDaemonStorageOptAssumeRoles",
+      "Effect": "Allow",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/aws-ops-daemon-readonly"
+      ]
+    },
+    {
+      "Sid": "AwsOpsDaemonStorageOptDenyMutations",
+      "Effect": "Deny",
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutBucketVersioning",
+        "s3:AbortMultipartUpload",
+        "s3:PutObject",
+        "aoss:DeleteCollection",
+        "aoss:UpdateCollection",
+        "es:DeleteDomain",
+        "es:UpdateDomainConfig",
+        "rds:DeleteDBCluster",
+        "rds:DeleteDBInstance",
+        "rds:ModifyDBCluster",
+        "rds:ModifyDBInstance"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
