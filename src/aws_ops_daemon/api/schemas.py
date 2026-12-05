@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class HealthResponse(BaseModel):
@@ -132,3 +132,53 @@ class AgentOpsSummaryResponse(BaseModel):
     summary: str | None = None
     metrics: dict[str, float] | None = None
     message: str | None = None
+
+
+class RecommendationEvaluateRequest(BaseModel):
+    """Request body for deterministic recommendation evaluation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str | None = None
+    environment: str | None = None
+    measurement_period: str | None = None
+    metrics: dict[str, float] = Field(default_factory=dict)
+    labels: dict[str, str] = Field(default_factory=dict)
+    include_what_if: bool = True
+
+
+class RecommendationEvaluateResponse(BaseModel):
+    """Ranked recommendation report summary (projected savings only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    report_id: str
+    ruleset_id: str
+    ruleset_version: str
+    state: str
+    summary: str
+    finding_count: int
+    total_raw_projected_savings_usd: float | None = None
+    total_allocated_savings_usd: float | None = None
+    double_counting_prevented: bool
+    auto_applied: bool
+    savings_guaranteed: bool = False
+    findings: list[dict[str, object]] = Field(default_factory=list)
+    what_if_results: list[dict[str, object]] = Field(default_factory=list)
+    metrics: dict[str, float] | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class RecommendationRulesetResponse(BaseModel):
+    """Metadata for the loaded recommendation ruleset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruleset_id: str
+    version: str
+    rule_count: int
+    rule_ids: list[str]
+    conservative_factor: float
+    prevent_double_counting: bool
+    auto_apply_remediations: bool
+    claim_guaranteed_savings: bool

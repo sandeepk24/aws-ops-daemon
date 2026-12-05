@@ -15,6 +15,9 @@ from aws_ops_daemon.api.schemas import (
     LensStatusItem,
     PromptAnalyticsSummaryResponse,
     RagAnalyticsSummaryResponse,
+    RecommendationEvaluateRequest,
+    RecommendationEvaluateResponse,
+    RecommendationRulesetResponse,
     StatusResponse,
     StorageOptimizationSummaryResponse,
 )
@@ -27,6 +30,8 @@ from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.agentops.repository import AgentOpsRepository
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.recommendations.engine.context import build_context
+from aws_ops_daemon.recommendations.engine.service import RecommendationEngineService
 from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
 from aws_ops_daemon.recommendations.base import StubRecommendationRule
 from aws_ops_daemon.analytics.base import StubAnalyticsEngine
@@ -184,6 +189,55 @@ def create_app(container: ApplicationContainer) -> FastAPI:
             state=str(latest["state"]),
             summary=str(latest["summary"]),
             metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
+        )
+
+    @app.get("/recommendations/ruleset", response_model=RecommendationRulesetResponse)
+    def recommendations_ruleset() -> RecommendationRulesetResponse:
+        service = RecommendationEngineService(
+            settings=container.config.recommendation_engine
+        )
+        return RecommendationRulesetResponse(
+            ruleset_id=service.ruleset.ruleset_id,
+            version=service.ruleset.version,
+            rule_count=len(service.ruleset.rules),
+            rule_ids=[rule.id for rule in service.ruleset.rules],
+            conservative_factor=service.conservative_factor,
+            prevent_double_counting=container.config.recommendation_engine.prevent_double_counting,
+            auto_apply_remediations=False,
+            claim_guaranteed_savings=False,
+        )
+
+    @app.post("/recommendations/evaluate", response_model=RecommendationEvaluateResponse)
+    def recommendations_evaluate(
+        body: RecommendationEvaluateRequest,
+    ) -> RecommendationEvaluateResponse:
+        service = RecommendationEngineService(
+            settings=container.config.recommendation_engine
+        )
+        context = build_context(
+            metrics=body.metrics,
+            labels=body.labels,
+            account_id=body.account_id,
+            environment=body.environment,
+            measurement_period=body.measurement_period,
+        )
+        report = service.evaluate(context, include_what_if=body.include_what_if)
+        return RecommendationEvaluateResponse(
+            report_id=report.report_id,
+            ruleset_id=report.ruleset_id,
+            ruleset_version=report.ruleset_version,
+            state=report.state.value,
+            summary=report.summary,
+            finding_count=len(report.findings),
+            total_raw_projected_savings_usd=report.total_raw_projected_savings_usd,
+            total_allocated_savings_usd=report.total_allocated_savings_usd,
+            double_counting_prevented=report.double_counting_prevented,
+            auto_applied=False,
+            savings_guaranteed=False,
+            findings=[f.model_dump(mode="json") for f in report.findings],
+            what_if_results=[w.model_dump(mode="json") for w in report.what_if_results],
+            metrics=report.metrics,
+            notes=list(report.notes),
         )
 
     return app

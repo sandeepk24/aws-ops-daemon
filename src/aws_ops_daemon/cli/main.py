@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -38,6 +39,8 @@ from aws_ops_daemon.rag.iam_policy import write_rag_least_privilege_policy
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.rag.service import RagAnalyticsService
 from aws_ops_daemon.recommendations import build_recommendation_registry
+from aws_ops_daemon.recommendations.engine.context import build_context
+from aws_ops_daemon.recommendations.engine.service import RecommendationEngineService
 from aws_ops_daemon.schemas.common import MissingDataEnvelope, MissingDataState
 from aws_ops_daemon.agentops.api_catalog import validate_agentops_api_catalog
 from aws_ops_daemon.agentops.iam_policy import write_agentops_least_privilege_policy
@@ -366,6 +369,82 @@ def generate_agentops_policy(
     role_arns = [account.role_arn for account in config.aws.accounts]
     path = write_agentops_least_privilege_policy(output, role_arns=role_arns)
     typer.echo(f"wrote least-privilege AgentOps policy to {path}")
+
+
+@app.command("recommend")
+def recommend(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    metrics_json: Path | None = typer.Option(
+        None,
+        "--metrics-json",
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        help="JSON object of float metrics for rule evaluation.",
+    ),
+    account_id: str | None = typer.Option(None, "--account-id"),
+    environment: str | None = typer.Option(None, "--environment"),
+    measurement_period: str | None = typer.Option(None, "--measurement-period"),
+    include_what_if: bool = typer.Option(True, "--what-if/--no-what-if"),
+    output_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Evaluate the deterministic YAML recommendation engine (projected savings only)."""
+    container = _build_container(config_path)
+    metrics: dict[str, float] = {}
+    labels: dict[str, str] = {}
+    if metrics_json is not None:
+        payload = json.loads(metrics_json.read_text())
+        if not isinstance(payload, dict):
+            raise typer.BadParameter("metrics JSON must be an object")
+        raw_metrics = payload.get("metrics", payload)
+        if not isinstance(raw_metrics, dict):
+            raise typer.BadParameter("metrics must be an object of numeric values")
+        for key, value in raw_metrics.items():
+            if isinstance(value, (int, float)):
+                metrics[str(key)] = float(value)
+        raw_labels = payload.get("labels", {})
+        if isinstance(raw_labels, dict):
+            labels = {str(k): str(v) for k, v in raw_labels.items()}
+        account_id = account_id or (
+            str(payload["account_id"]) if payload.get("account_id") is not None else None
+        )
+        environment = environment or (
+            str(payload["environment"]) if payload.get("environment") is not None else None
+        )
+        measurement_period = measurement_period or (
+            str(payload["measurement_period"])
+            if payload.get("measurement_period") is not None
+            else None
+        )
+
+    service = RecommendationEngineService(settings=container.config.recommendation_engine)
+    context = build_context(
+        metrics=metrics,
+        labels=labels,
+        account_id=account_id,
+        environment=environment,
+        measurement_period=measurement_period,
+    )
+    report = service.evaluate(context, include_what_if=include_what_if)
+    if output_json:
+        typer.echo(report.model_dump_json(indent=2))
+        return
+    typer.echo(
+        f"recommendations report={report.report_id} ruleset={report.ruleset_id} "
+        f"v{report.ruleset_version} state={report.state.value} findings={len(report.findings)} "
+        f"allocated_savings_usd={report.total_allocated_savings_usd} "
+        f"what_if={len(report.what_if_results)} auto_applied={report.auto_applied}"
+    )
+    for finding in report.findings[:20]:
+        typer.echo(
+            f"- [{finding.severity.value}] {finding.rule_id} "
+            f"allocated=${finding.allocated_savings_usd} "
+            f"confidence={finding.confidence.value} effort={finding.implementation_effort.value} "
+            f"risk={finding.operational_risk.value} score={finding.rank_score}"
+        )
+    typer.echo(
+        "Note: projected savings are conservative ranges only; remediations are never auto-applied."
+    )
 
 
 @app.command("analyze")
