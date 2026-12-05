@@ -272,6 +272,48 @@ class LatencySettings(BaseModel):
     bottleneck_share_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
 
 
+class PromptS3Destination(BaseModel):
+    """An approved S3 destination for Bedrock model invocation logs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bucket: str = Field(min_length=3)
+    key_prefix: str = ""
+    region: str | None = None
+
+
+class PromptAnalyticsSettings(BaseModel):
+    """Secure Bedrock invocation-log analytics settings.
+
+    Raw prompts/responses are never persisted by default. HMAC fingerprinting
+    keys must come from the environment (not static config credentials).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cloudwatch_logs_enabled: bool = True
+    s3_logs_enabled: bool = True
+    cloudwatch_log_group_names: list[str] = Field(default_factory=list)
+    approved_s3_destinations: list[PromptS3Destination] = Field(default_factory=list)
+    discover_from_inventory_logging_config: bool = True
+    max_query_window_hours: int = Field(default=24, ge=1, le=24 * 14)
+    max_log_events_per_run: int = Field(default=5000, ge=1, le=200_000)
+    max_s3_objects_per_run: int = Field(default=100, ge=1, le=10_000)
+    filter_log_events_page_size: int = Field(default=1000, ge=1, le=10000)
+    incremental: bool = True
+    persist_raw_content: bool = False
+    hmac_key_env_var: str = "AWS_OPS_DAEMON_PROMPT_HMAC_KEY"
+    fingerprint_prefix_chars: int = Field(default=512, ge=32, le=8192)
+    expensive_prompt_top_n: int = Field(default=25, ge=1, le=500)
+    duplicate_similarity_min_count: int = Field(default=2, ge=2, le=1000)
+    excessive_output_tokens_threshold: int = Field(default=4000, ge=1)
+    excessive_tool_definitions_threshold: int = Field(default=20, ge=1)
+    excessive_tool_result_chars_threshold: int = Field(default=50_000, ge=1)
+    large_rag_context_chars_threshold: int = Field(default=40_000, ge=1)
+    system_prompt_growth_chars_threshold: int = Field(default=8_000, ge=1)
+    history_message_count_threshold: int = Field(default=40, ge=1)
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -284,6 +326,7 @@ class AppConfig(BaseModel):
     api: ApiSettings = Field(default_factory=ApiSettings)
     finops: FinOpsSettings = Field(default_factory=FinOpsSettings)
     latency: LatencySettings = Field(default_factory=LatencySettings)
+    prompts: PromptAnalyticsSettings = Field(default_factory=PromptAnalyticsSettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":
