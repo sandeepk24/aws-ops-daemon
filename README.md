@@ -8,7 +8,7 @@
 - RAG optimization
 - Latency analysis
 
-Inventory discovery, Bedrock FinOps, latency analysis, and prompt/invocation-log analytics are implemented (read-only). AgentOps / RAG lenses remain stubs. LLM invocation stays disabled by default.
+Inventory discovery, Bedrock FinOps, latency analysis, and prompt/invocation-log analytics are implemented (read-only). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. AgentOps / RAG lenses remain stubs. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -82,4 +82,14 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - Bedrock FinOps uses Cost Explorer / optional CUR Athena / AWS Pricing only; estimated costs are withheld when verified rates are missing.
 - Latency analysis discovers CloudWatch metrics/dimensions before collecting; global percentiles are never fabricated by averaging series percentiles.
 - Prompt analytics reads CloudWatch Logs / approved S3 invocation logs only; raw prompts are not persisted by default and shared-role sessions are not used to infer end users.
+- `bedrock-telemetry` attaches sanitized requestMetadata and OpenTelemetry spans without changing app responses or retry behavior.
 - AgentOps / RAG lens collectors remain stubs.
+
+## Application telemetry SDK
+
+```bash
+pip install -e "packages/bedrock_telemetry[dev]"
+pytest packages/bedrock_telemetry/tests_sdk -q
+```
+
+See `packages/bedrock_telemetry/README.md` for Boto3, Strands Agents, AgentCore, and FastAPI examples.

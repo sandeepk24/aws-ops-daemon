@@ -13,6 +13,7 @@
 - `api`: FastAPI application surface
 - `cli`: operational entrypoints
 - `frontend`: React and TypeScript dashboard
+- `packages/bedrock_telemetry`: lightweight application-side Bedrock telemetry SDK
 
 ## Execution Model
 
@@ -75,12 +76,29 @@ Implemented in the `latency` package:
 - Model- and application-level bottleneck findings with supporting evidence
 - CLI: `analyze-latency`, `generate-latency-policy`; API: `GET /latency/latest`
 
+## Application Telemetry SDK
+
+`packages/bedrock_telemetry` is an installable SDK for existing Bedrock apps (Boto3,
+Strands Agents, FastAPI, ECS/EKS, AgentCore):
+
+- Optional wrappers/hooks attach sanitized Bedrock `requestMetadata`
+  (`app_id`, `environment`, `agent_id`, `tenant_id`, pseudonymous `user_id`,
+  `session_id`, `trace_id`, `prompt_template_id`, `prompt_version`)
+- OpenTelemetry spans for model calls, retrieval, tools, retries, and agent executions
+- Captures tokens, cache tokens, latency, success, and prompt-component size estimates
+- Never emits raw identities / passwords / PII / PHI in metadata
+- Does not change response content or retry semantics; telemetry is fail-open
+- Supports streaming and non-streaming invocations
+
+See `packages/bedrock_telemetry/README.md` and `examples/`.
+
 ## Data Boundaries
 
 - Collectors own source-specific acquisition contracts.
 - Analytics engines consume normalized records rather than raw boto3 responses.
 - Recommendation rules never invoke AWS APIs directly.
 - The API layer reads service outputs and repository abstractions only.
+- The telemetry SDK is application-side instrumentation; the daemon remains read-only.
 
 ## Inventory Discovery
 

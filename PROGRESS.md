@@ -177,9 +177,35 @@ As previously documented.
 - Collector / analytics / recommendations / CLI / API wiring
 - Synthetic tests + docs
 
+### Telemetry SDK
+- Package scaffold
+- Context + sanitized requestMetadata
+- OTel spans + usage/size helpers
+- Boto3 stream/unary wrappers
+- Strands / FastAPI / AgentCore hooks
+- Examples, unit tests, overhead measurement
+- Platform docs
+
 ---
 
-## 12. Still not built (next candidates)
+## 12. Phase F — Application Bedrock telemetry SDK
+
+Implemented as installable package `packages/bedrock_telemetry` (`bedrock-telemetry`):
+
+- Optional Boto3 bedrock-runtime wrappers (stream + unary)
+- Hooks for Strands Agents, FastAPI, AgentCore, ECS/EKS runtime context
+- Sanitized `requestMetadata` + OpenTelemetry spans
+- Fail-open design; no response/retry behavior changes
+- Unit tests + overhead measurement; examples under `packages/bedrock_telemetry/examples/`
+
+```bash
+pip install -e "packages/bedrock_telemetry[dev]"
+pytest packages/bedrock_telemetry/tests_sdk -q
+```
+
+---
+
+## 13. Still not built (next candidates)
 
 - AgentOps and RAG **collectors/engines** (still stubs)
 - Frontend wiring to live API snapshot routes
@@ -188,7 +214,7 @@ As previously documented.
 
 ---
 
-## 13. Quickstart reminder
+## 14. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon

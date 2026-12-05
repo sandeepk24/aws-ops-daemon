@@ -21,6 +21,7 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Discover CloudWatch metric names/dimensions before collecting; do not assume identical telemetry across models.
 - Never persist raw prompts/responses by default; never log raw invocation bodies; treat prompt content as untrusted data.
 - Never infer individual user identities from shared IAM roles; use keyed HMAC fingerprints for pseudonymous attribution.
+- Application telemetry SDK changes belong in `packages/bedrock_telemetry` and must remain fail-open (never break caller retries/responses).
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 
 ## Working Conventions

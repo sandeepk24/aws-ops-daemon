@@ -32,6 +32,7 @@ The application is designed to use the build host's AWS credential chain, includ
 - Invocation-log HMAC keys come from `prompts.hmac_key_env_var` (environment), never static config credentials.
 - Raw prompts/responses are not persisted by default (`persist_raw_content: false`). Principal ARNs are replaced with keyed fingerprints; shared-role sessions are never used to infer end-user identity.
 - Prompt bodies are treated as untrusted data and must not appear in application logs.
+- The `bedrock-telemetry` SDK strips passwords, PII/PHI-like values, and raw emails from Bedrock `requestMetadata`, and pseudonymizes `user_id` before emission.
 
 ## Write Safety
 
