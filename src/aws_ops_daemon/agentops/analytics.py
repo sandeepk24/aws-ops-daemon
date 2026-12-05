@@ -209,7 +209,12 @@ def _cost_for_graph(graph: AgentExecutionGraph, settings: AgentOpsSettings) -> E
             input_tokens * settings.estimated_input_token_usd
             + output_tokens * settings.estimated_output_token_usd
         )
-        status = MissingDataState.AVAILABLE
+        # Operator-configured rates are not Pricing API evidence — keep PARTIAL.
+        status = MissingDataState.PARTIAL
+        notes.append(
+            "operator_configured_token_usd_rates_not_pricing_api; "
+            "must not enter FinOps actual totals"
+        )
     elif any(s.estimated_usd is not None for s in graph.spans):
         estimated = sum(s.estimated_usd or 0.0 for s in graph.spans)
         status = MissingDataState.PARTIAL

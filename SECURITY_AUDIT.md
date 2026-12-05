@@ -51,9 +51,24 @@ The platform is designed as a **read-only** AWS AI Lens with explicit Deny IAM s
 - `tests/security/test_accuracy_stubber_and_sql.py`
 - Existing prompts secure-parsing and dashboard RBAC tests
 
+## Follow-up hardening (post deep-audit)
+
+| ID | Finding | Status |
+|----|---------|--------|
+| F-09 | No-op raw-content safety filter in `PromptAnalyticsRepository.save_snapshot` | **Fixed** — unsafe rows dropped; payload uses filtered snapshot |
+| F-10 | Predictable HMAC fallback key | **Fixed** — missing key errors unless `prompts.allow_insecure_hmac_fallback` |
+| F-12 | Athena database/table SQL identifier injection | **Fixed** — `^[A-Za-z0-9_]{1,255}$` patterns |
+| F-05 | Preview APIs blocking startup | **Mitigated** — `optional=True` soft-skip via `aws.catalog_validate` |
+| F-07 | AgentOps operator token rates | **Mitigated** — labeled PARTIAL / not Pricing API evidence |
+| F-13 / F-14 | Legacy auth / anonymous ADMIN | **Fixed** earlier in this audit cycle |
+| F-01 / F-03 | Policy Deny drift | **Fixed** earlier — Deny present in committed JSON |
+| F-02 | Wildcard AssumeRole account IDs in example policies | **Open** — regenerate with account-scoped ARNs at deploy time |
+
 ## Residual recommendations for operators
 
 1. Set `api.auth_enabled: true` and inject tokens before binding `api.host: 0.0.0.0`.
 2. Set `ops.require_external_id_on_assume_role: true` for every multi-account deployment.
 3. Keep `app.read_only: true` and `app.allow_llm_invocations: false` unless a change-controlled exception is approved.
-4. Run dependency vulnerability scans in CI; rebuild images from clean base regularly.
+4. Set `AWS_OPS_DAEMON_PROMPT_HMAC_KEY` whenever prompt analytics is enabled.
+5. Run dependency vulnerability scans in CI; rebuild images from clean base regularly.
+6. Scope committed `sts:AssumeRole` resources to concrete account IDs before attaching policies.

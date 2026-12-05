@@ -56,6 +56,28 @@ def validate_environment(config: AppConfig, *, environ: dict[str, str] | None = 
     if config.api.demo_mode:
         result.warnings.append("api.demo_mode is true — disable for production live dashboards")
 
+    if not config.api.auth_enabled:
+        msg = "api.auth_enabled is false — anonymous callers receive analyst access"
+        if config.app.env.value in {"production", "staging"}:
+            result.ok = False
+            result.errors.append(msg)
+        else:
+            result.warnings.append(msg)
+
+    hmac_env = config.prompts.hmac_key_env_var
+    if config.features.prompt_analytics and not env.get(hmac_env, "").strip():
+        if config.prompts.allow_insecure_hmac_fallback:
+            result.warnings.append(
+                f"{hmac_env} unset with allow_insecure_hmac_fallback=true (dev only)"
+            )
+        elif config.app.env.value in {"production", "staging"}:
+            result.ok = False
+            result.errors.append(f"{hmac_env} must be set when prompt_analytics is enabled")
+        else:
+            result.warnings.append(
+                f"{hmac_env} unset — set it or prompts.allow_insecure_hmac_fallback for local runs"
+            )
+
     # Never print secret values; only presence of AWS_PROFILE / region hints.
     if env.get("AWS_PROFILE"):
         result.notes.append("AWS_PROFILE is set (name only; value not logged).")
