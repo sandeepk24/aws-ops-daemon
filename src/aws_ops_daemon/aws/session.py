@@ -8,6 +8,7 @@ from typing import Any
 import boto3
 from botocore.config import Config as BotocoreConfig
 
+from aws_ops_daemon.aws.credentials import AssumedRoleCredentials
 from aws_ops_daemon.config.models import AwsAccountConfig
 
 
@@ -27,6 +28,14 @@ class AwsSessionFactory:
 
     def create_target_session(self, target: SessionTarget) -> boto3.session.Session:
         """Create a boto3 session for a target account and region."""
+        session, _credentials = self.create_target_session_with_metadata(target)
+        return session
+
+    def create_target_session_with_metadata(
+        self,
+        target: SessionTarget,
+    ) -> tuple[boto3.session.Session, AssumedRoleCredentials]:
+        """Create a boto3 session and return temporary credential metadata for refresh."""
         base_session = boto3.Session(region_name=target.region)
         sts_client = base_session.client("sts", config=self._botocore_config())
 
@@ -38,13 +47,14 @@ class AwsSessionFactory:
             assume_role_kwargs["ExternalId"] = target.account.external_id
 
         response = sts_client.assume_role(**assume_role_kwargs)
-        credentials = response["Credentials"]
-        return boto3.Session(
-            aws_access_key_id=credentials["AccessKeyId"],
-            aws_secret_access_key=credentials["SecretAccessKey"],
-            aws_session_token=credentials["SessionToken"],
+        credentials = AssumedRoleCredentials.from_assume_role_response(response)
+        session = boto3.Session(
+            aws_access_key_id=credentials.access_key_id,
+            aws_secret_access_key=credentials.secret_access_key,
+            aws_session_token=credentials.session_token,
             region_name=target.region,
         )
+        return session, credentials
 
     def _botocore_config(self) -> BotocoreConfig:
         return BotocoreConfig(

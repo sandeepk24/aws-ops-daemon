@@ -1,9 +1,12 @@
+from datetime import UTC, datetime, timedelta
+
 from aws_ops_daemon.aws.session import AwsSessionFactory, SessionTarget
 from aws_ops_daemon.config.models import AwsAccountConfig
 
 
 def test_session_factory_assumes_role(monkeypatch) -> None:
     calls: dict[str, object] = {}
+    expiration = datetime.now(UTC) + timedelta(hours=1)
 
     class FakeStsClient:
         def assume_role(self, **kwargs):
@@ -13,7 +16,11 @@ def test_session_factory_assumes_role(monkeypatch) -> None:
                     "AccessKeyId": "ASIAEXAMPLE",
                     "SecretAccessKey": "secret",
                     "SessionToken": "token",
-                }
+                    "Expiration": expiration,
+                },
+                "AssumedRoleUser": {
+                    "Arn": "arn:aws:sts::111122223333:assumed-role/aws-ops-daemon-readonly/session",
+                },
             }
 
     class FakeSession:
@@ -38,9 +45,11 @@ def test_session_factory_assumes_role(monkeypatch) -> None:
         region="us-east-1",
     )
 
-    session = AwsSessionFactory().create_target_session(target)
+    session, credentials = AwsSessionFactory().create_target_session_with_metadata(target)
 
     assert isinstance(session, FakeSession)
+    assert credentials.access_key_id == "ASIAEXAMPLE"
+    assert credentials.expiration == expiration
     assert calls["client"]["service_name"] == "sts"
     assert calls["assume_role"] == {
         "RoleArn": "arn:aws:iam::111122223333:role/aws-ops-daemon-readonly",
