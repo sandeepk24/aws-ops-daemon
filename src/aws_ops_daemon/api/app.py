@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from aws_ops_daemon.analytics import build_analytics_registry
+from aws_ops_daemon.api.dashboard import create_dashboard_router
 from aws_ops_daemon.api.schemas import (
     AgentOpsSummaryResponse,
     ConfigStatusResponse,
@@ -41,6 +43,14 @@ from aws_ops_daemon.collectors.base import StubCollector
 def create_app(container: ApplicationContainer) -> FastAPI:
     """Create the FastAPI application."""
     app = FastAPI(title=container.config.app.name)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(container.config.api.cors_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Accept"],
+    )
+    app.include_router(create_dashboard_router(container))
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:

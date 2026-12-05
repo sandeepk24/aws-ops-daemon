@@ -1,0 +1,1299 @@
+"""Aggregate lens repositories into dashboard views with live or labeled demo data."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from aws_ops_daemon.api.dashboard import demo as demo_data
+from aws_ops_daemon.api.dashboard.exports import provenance_live
+from aws_ops_daemon.api.dashboard.schemas import (
+    CostAmount,
+    DashboardEnvelope,
+    FilterOptionsResponse,
+    MissingDataBanner,
+    PaginatedTable,
+    TableColumn,
+    TrendPoint,
+    WaterfallSegment,
+)
+from aws_ops_daemon.api.filters import GlobalFilters, PaginationParams
+from aws_ops_daemon.config.models import AppConfig
+from aws_ops_daemon.agentops.repository import AgentOpsRepository
+from aws_ops_daemon.finops.models import CostBasis, FinOpsSnapshot
+from aws_ops_daemon.finops.repository import FinOpsRepository
+from aws_ops_daemon.inventory.repository import InventoryRepository
+from aws_ops_daemon.latency.repository import LatencyRepository
+from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
+from aws_ops_daemon.rag.repository import RagAnalyticsRepository
+from aws_ops_daemon.recommendations.engine.context import build_context
+from aws_ops_daemon.recommendations.engine.service import RecommendationEngineService
+from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
+
+VIEW_COLUMNS: dict[str, list[TableColumn]] = {
+    "graph": [
+        TableColumn(key="id", label="Node / edge id", sortable=False),
+        TableColumn(key="label", label="Label", sortable=False),
+    ],
+    "overview": [
+        TableColumn(key="period", label="Period"),
+        TableColumn(key="actual_usd", label="Actual USD"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="invocations", label="Invocations"),
+    ],
+    "models": [
+        TableColumn(key="model", label="Model"),
+        TableColumn(key="actual_usd", label="Actual USD"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="invocations", label="Invocations"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "applications": [
+        TableColumn(key="application", label="Application"),
+        TableColumn(key="actual_usd", label="Actual USD"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="environment", label="Environment"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "users": [
+        TableColumn(key="user_fingerprint", label="User fingerprint"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="invocations", label="Invocations"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+        TableColumn(key="identity_note", label="Identity note"),
+    ],
+    "prompts": [
+        TableColumn(key="template_id", label="Template"),
+        TableColumn(key="avg_input_tokens", label="Avg input tokens"),
+        TableColumn(key="avg_output_tokens", label="Avg output tokens"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="duplicate_share", label="Duplicate share"),
+        TableColumn(key="confidence", label="Confidence"),
+    ],
+    "agents": [
+        TableColumn(key="agent_id", label="Agent"),
+        TableColumn(key="executions", label="Executions"),
+        TableColumn(key="avg_model_invocations", label="Avg model calls"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="incomplete_traces", label="Incomplete traces"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "latency": [
+        TableColumn(key="model", label="Model"),
+        TableColumn(key="p50_ms", label="P50 ms"),
+        TableColumn(key="p95_ms", label="P95 ms"),
+        TableColumn(key="p99_ms", label="P99 ms"),
+        TableColumn(key="error_rate", label="Error rate"),
+        TableColumn(key="state", label="State"),
+    ],
+    "rag": [
+        TableColumn(key="knowledge_base_id", label="Knowledge base"),
+        TableColumn(key="avg_context_tokens", label="Avg context tokens"),
+        TableColumn(key="empty_rate", label="Empty rate"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "storage": [
+        TableColumn(key="resource", label="Resource"),
+        TableColumn(key="storage_gb", label="Storage GB"),
+        TableColumn(key="reclaimable_gb", label="Reclaimable GB"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "anomalies": [
+        TableColumn(key="anomaly_id", label="Anomaly ID"),
+        TableColumn(key="type", label="Type"),
+        TableColumn(key="severity", label="Severity"),
+        TableColumn(key="actual_usd", label="Actual USD"),
+        TableColumn(key="description", label="Description"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+    ],
+    "recommendations": [
+        TableColumn(key="finding_id", label="Finding ID"),
+        TableColumn(key="severity", label="Severity"),
+        TableColumn(key="title", label="Title"),
+        TableColumn(key="projected_savings_low", label="Savings low"),
+        TableColumn(key="projected_savings_high", label="Savings high"),
+        TableColumn(key="confidence", label="Confidence"),
+        TableColumn(key="savings_guaranteed", label="Guaranteed?"),
+    ],
+    "simulator": [
+        TableColumn(key="scenario", label="Scenario"),
+        TableColumn(key="baseline_usd", label="Baseline USD"),
+        TableColumn(key="projected_savings_low", label="Savings low"),
+        TableColumn(key="projected_savings_high", label="Savings high"),
+        TableColumn(key="savings_guaranteed", label="Guaranteed?"),
+    ],
+    "coverage": [
+        TableColumn(key="lens", label="Lens"),
+        TableColumn(key="state", label="State"),
+        TableColumn(key="snapshot", label="Snapshot"),
+    ],
+    "drilldown": [
+        TableColumn(key="id", label="ID"),
+        TableColumn(key="label", label="Label"),
+        TableColumn(key="actual_usd", label="Actual USD"),
+        TableColumn(key="estimated_usd", label="Estimated USD"),
+        TableColumn(key="cost_basis", label="Cost basis"),
+        TableColumn(key="next_level", label="Next drill-down"),
+    ],
+}
+
+
+def _paginate(
+    rows: list[dict[str, Any]],
+    pagination: PaginationParams,
+    columns: list[TableColumn],
+) -> PaginatedTable:
+    sort_key = pagination.sort_by
+    reverse = pagination.sort_dir == "desc"
+
+    def sort_value(row: dict[str, Any]) -> Any:
+        value = row.get(sort_key)
+        if value is None:
+            return "" if not reverse else None
+        return value
+
+    try:
+        ordered = sorted(rows, key=sort_value, reverse=reverse)
+    except TypeError:
+        ordered = rows
+    start = (pagination.page - 1) * pagination.page_size
+    end = start + pagination.page_size
+    return PaginatedTable(
+        columns=columns,
+        rows=ordered[start:end],
+        page=pagination.page,
+        page_size=pagination.page_size,
+        total_rows=len(rows),
+        sort_by=pagination.sort_by,
+        sort_dir=pagination.sort_dir,
+    )
+
+
+def _filters_dict(filters: GlobalFilters) -> dict[str, Any]:
+    return filters.model_dump(mode="json", exclude_none=True)
+
+
+def _match_filters(row: dict[str, Any], filters: GlobalFilters) -> bool:
+    mapping = {
+        "account_id": filters.account_id,
+        "region": filters.region,
+        "environment": filters.environment,
+        "application": filters.application,
+        "model": filters.model,
+        "user_fingerprint": filters.user_fingerprint,
+    }
+    for key, expected in mapping.items():
+        if expected is None:
+            continue
+        observed = row.get(key)
+        if observed is None:
+            continue
+        if str(observed) != expected:
+            return False
+    return True
+
+
+class DashboardService:
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self.db_path: Path = config.storage.sqlite_path
+
+    def use_demo(self, filters: GlobalFilters) -> bool:
+        return bool(self.config.api.demo_mode or filters.demo)
+
+    def filter_options(self, filters: GlobalFilters) -> FilterOptionsResponse:
+        if self.use_demo(filters):
+            opts = demo_data.demo_filter_options()
+            return FilterOptionsResponse(provenance=demo_data.DEMO_PROVENANCE, **opts)
+
+        accounts = [a.account_id for a in self.config.aws.accounts if a.enabled]
+        regions = sorted(
+            {r for a in self.config.aws.accounts if a.enabled for r in a.regions}
+        )
+        return FilterOptionsResponse(
+            accounts=accounts,
+            regions=regions or [self.config.aws.default_region],
+            environments=["prod", "staging", "dev", "unspecified"],
+            applications=[],
+            models=[],
+            user_fingerprints=[],
+            provenance=provenance_live(
+                ["Filter options derived from config; application/model lists fill from snapshots."]
+            ),
+        )
+
+    def _latest_finops(self) -> FinOpsSnapshot | None:
+        repo = FinOpsRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return None
+        return repo.get_snapshot(str(summary["snapshot_id"]))
+
+    def _envelope(
+        self,
+        *,
+        view: str,
+        title: str,
+        filters: GlobalFilters,
+        pagination: PaginationParams,
+        rows: list[dict[str, Any]],
+        kpis: list[CostAmount],
+        trends: list[TrendPoint] | None = None,
+        waterfalls: list[list[WaterfallSegment]] | None = None,
+        comparisons: list[dict[str, Any]] | None = None,
+        graph: dict[str, Any] | None = None,
+        details: dict[str, Any] | None = None,
+        missing: MissingDataBanner | None = None,
+        notes: list[str] | None = None,
+        demo: bool = False,
+    ) -> DashboardEnvelope:
+        filtered = [row for row in rows if _match_filters(row, filters)]
+        columns = VIEW_COLUMNS.get(view, VIEW_COLUMNS["overview"])
+        return DashboardEnvelope(
+            view=view,
+            title=title,
+            provenance=demo_data.DEMO_PROVENANCE if demo else provenance_live(),
+            missing=missing,
+            filters_applied=_filters_dict(filters),
+            kpis=kpis,
+            trends=trends or [],
+            table=_paginate(filtered, pagination, columns),
+            waterfalls=waterfalls or [],
+            comparisons=comparisons or [],
+            graph=graph,
+            details=details or {},
+            notes=notes or [],
+        )
+
+    def overview(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            rows = [
+                {
+                    "period": t.period,
+                    "actual_usd": t.actual_usd,
+                    "estimated_usd": t.estimated_usd,
+                    "invocations": t.invocations,
+                }
+                for t in demo_data.demo_trends()
+            ]
+            return self._envelope(
+                view="overview",
+                title="Executive Overview",
+                filters=filters,
+                pagination=pagination,
+                rows=rows,
+                kpis=demo_data.demo_kpis_overview(),
+                trends=demo_data.demo_trends(),
+                comparisons=[
+                    {"label": "actual_vs_estimated", "actual_usd": 5800.0, "estimated_usd": 5710.0}
+                ],
+                missing=demo_data.demo_missing_partial(),
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+
+        snapshot = self._latest_finops()
+        if snapshot is None:
+            return self._envelope(
+                view="overview",
+                title="Executive Overview",
+                filters=filters,
+                pagination=pagination,
+                rows=[],
+                kpis=[CostAmount(amount_usd=None, basis="missing", label="No FinOps snapshot")],
+                missing=MissingDataBanner(
+                    state="MISSING",
+                    message="No FinOps snapshots persisted. Run analyze-finops or enable demo mode.",
+                ),
+            )
+
+        actual = sum(
+            i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ACTUAL
+        )
+        estimated = sum(
+            i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ESTIMATED
+        )
+        by_period: dict[str, dict[str, float]] = {}
+        for item in snapshot.line_items:
+            key = item.period_start.isoformat()[:7]
+            bucket = by_period.setdefault(key, {"actual_usd": 0.0, "estimated_usd": 0.0})
+            if item.basis == CostBasis.ACTUAL:
+                bucket["actual_usd"] += item.amount_usd
+            elif item.basis == CostBasis.ESTIMATED:
+                bucket["estimated_usd"] += item.amount_usd
+        rows = [
+            {
+                "period": period,
+                "actual_usd": vals["actual_usd"],
+                "estimated_usd": vals["estimated_usd"],
+                "invocations": None,
+            }
+            for period, vals in sorted(by_period.items())
+        ]
+        trends = [
+            TrendPoint(
+                period=str(r["period"]),
+                actual_usd=r["actual_usd"],
+                estimated_usd=r["estimated_usd"],
+            )
+            for r in rows
+        ]
+        return self._envelope(
+            view="overview",
+            title="Executive Overview",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(amount_usd=actual, basis="actual", label="Actual spend (CE/CUR)"),
+                CostAmount(amount_usd=estimated, basis="estimated", label="Estimated spend"),
+                CostAmount(
+                    amount_usd=float(snapshot.metrics.get("anomaly_count", 0.0)),
+                    basis="actual",
+                    label="Anomaly count (metric)",
+                ),
+            ],
+            trends=trends,
+            comparisons=[{"label": "actual_vs_estimated", "actual_usd": actual, "estimated_usd": estimated}],
+            missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+            details={"snapshot_id": snapshot.snapshot_id},
+        )
+
+    def models(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="models",
+                title="Model Cost Explorer",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("models"),
+                kpis=demo_data.demo_kpis_overview()[:2],
+                trends=demo_data.demo_trends(),
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        snapshot = self._latest_finops()
+        if snapshot is None:
+            return self._missing_view("models", "Model Cost Explorer", filters, pagination)
+        agg: dict[str, dict[str, Any]] = {}
+        for item in snapshot.line_items:
+            model = item.model or "unknown"
+            bucket = agg.setdefault(
+                model,
+                {"model": model, "actual_usd": 0.0, "estimated_usd": 0.0, "invocations": 0.0},
+            )
+            if item.basis == CostBasis.ACTUAL:
+                bucket["actual_usd"] += item.amount_usd
+            elif item.basis == CostBasis.ESTIMATED:
+                bucket["estimated_usd"] += item.amount_usd
+            if item.usage_quantity:
+                bucket["invocations"] += item.usage_quantity
+        rows = []
+        for bucket in agg.values():
+            basis = "actual" if bucket["actual_usd"] else "estimated" if bucket["estimated_usd"] else "missing"
+            rows.append({**bucket, "cost_basis": basis})
+        return self._envelope(
+            view="models",
+            title="Model Cost Explorer",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=sum(r["actual_usd"] or 0 for r in rows),
+                    basis="actual",
+                    label="Actual by model",
+                )
+            ],
+            missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+        )
+
+    def applications(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="applications",
+                title="Application Analytics",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("applications"),
+                kpis=demo_data.demo_kpis_overview()[:2],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        snapshot = self._latest_finops()
+        if snapshot is None:
+            return self._missing_view("applications", "Application Analytics", filters, pagination)
+        agg: dict[str, dict[str, Any]] = {}
+        for item in snapshot.line_items:
+            app = item.application or item.cost_allocation_tags.get("Application") or "unattributed"
+            env = item.cost_allocation_tags.get("Environment") or "unspecified"
+            key = f"{app}|{env}"
+            bucket = agg.setdefault(
+                key,
+                {
+                    "application": app,
+                    "environment": env,
+                    "actual_usd": 0.0,
+                    "estimated_usd": 0.0,
+                },
+            )
+            if item.basis == CostBasis.ACTUAL:
+                bucket["actual_usd"] += item.amount_usd
+            elif item.basis == CostBasis.ESTIMATED:
+                bucket["estimated_usd"] += item.amount_usd
+        rows = [
+            {
+                **bucket,
+                "cost_basis": "actual" if bucket["actual_usd"] else "estimated",
+            }
+            for bucket in agg.values()
+        ]
+        return self._envelope(
+            view="applications",
+            title="Application Analytics",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=sum(r["actual_usd"] for r in rows),
+                    basis="actual",
+                    label="Actual by application",
+                )
+            ],
+            missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+        )
+
+    def users(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="users",
+                title="User Analytics",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("users"),
+                kpis=[
+                    CostAmount(amount_usd=1840.0, basis="estimated", label="Estimated by fingerprint")
+                ],
+                notes=[
+                    "SYNTHETIC DEMO DATA — not from your AWS account",
+                    "User identities are pseudonymous HMAC fingerprints only.",
+                ],
+                demo=True,
+            )
+        repo = PromptAnalyticsRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view(
+                "users",
+                "User Analytics",
+                filters,
+                pagination,
+                message="No prompt analytics snapshots for user fingerprints.",
+            )
+        metrics = summary.get("metrics") if isinstance(summary.get("metrics"), dict) else {}
+        rows = [
+            {
+                "user_fingerprint": "see-prompt-snapshot",
+                "estimated_usd": float(metrics.get("records_parsed", 0.0)),
+                "invocations": float(metrics.get("records_parsed", 0.0)),
+                "cost_basis": "estimated",
+                "identity_note": "Drill into prompt analytics for fingerprint breakdowns; raw IAM users are never inferred from shared roles.",
+            }
+        ]
+        return self._envelope(
+            view="users",
+            title="User Analytics",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=None,
+                    basis="estimated",
+                    label="Pseudonymous fingerprint spend (see prompts lens)",
+                )
+            ],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            notes=["Individual users are never inferred from shared IAM roles."],
+        )
+
+    def prompts(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="prompts",
+                title="Prompt Analytics",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("prompts"),
+                kpis=[
+                    CostAmount(amount_usd=1300.0, basis="estimated", label="Estimated prompt spend")
+                ],
+                notes=["SYNTHETIC DEMO DATA — restricted view still labels demo rows."],
+                demo=True,
+            )
+        repo = PromptAnalyticsRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view("prompts", "Prompt Analytics", filters, pagination)
+        metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
+        rows = [
+            {
+                "template_id": "aggregate",
+                "avg_input_tokens": metrics.get("avg_input_tokens"),
+                "avg_output_tokens": metrics.get("avg_output_tokens"),
+                "estimated_usd": metrics.get("estimated_spend_usd"),
+                "duplicate_share": metrics.get("duplicate_findings"),
+                "confidence": "medium",
+                "cost_basis": "estimated",
+            }
+        ]
+        return self._envelope(
+            view="prompts",
+            title="Prompt Analytics",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=float(metrics["expensive_prompt_findings"])
+                    if "expensive_prompt_findings" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Expensive prompt findings",
+                )
+            ],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            details={"snapshot_id": summary["snapshot_id"]},
+            notes=["Raw prompts are not returned by this API."],
+        )
+
+    def agents(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="agents",
+                title="Agent Execution Analytics",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("agents"),
+                kpis=[
+                    CostAmount(amount_usd=1170.0, basis="estimated", label="Estimated agent spend")
+                ],
+                waterfalls=[demo_data.demo_waterfall()],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        repo = AgentOpsRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view("agents", "Agent Execution Analytics", filters, pagination)
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        waterfalls: list[list[WaterfallSegment]] = []
+        if snap:
+            for cost in snap.costs:
+                rows.append(
+                    {
+                        "agent_id": cost.trace_id,
+                        "executions": 1,
+                        "avg_model_invocations": cost.iteration_count,
+                        "estimated_usd": cost.total_estimated_usd,
+                        "incomplete_traces": 0,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for waterfall in snap.waterfalls[:5]:
+                segments = [
+                    WaterfallSegment(
+                        name=str(span.name),
+                        start_ms=float(span.offset_ms),
+                        duration_ms=float(span.duration_ms),
+                        category=str(span.kind.value if hasattr(span.kind, "value") else span.kind),
+                    )
+                    for span in waterfall.spans
+                ]
+                if segments:
+                    waterfalls.append(segments)
+        metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
+        return self._envelope(
+            view="agents",
+            title="Agent Execution Analytics",
+            filters=filters,
+            pagination=pagination,
+            rows=rows
+            or [
+                {
+                    "agent_id": "aggregate",
+                    "executions": metrics.get("traces_observed"),
+                    "avg_model_invocations": metrics.get("avg_model_invocations_per_execution"),
+                    "estimated_usd": metrics.get("estimated_agent_spend_usd"),
+                    "incomplete_traces": metrics.get("incomplete_traces"),
+                    "cost_basis": "estimated",
+                }
+            ],
+            kpis=[
+                CostAmount(
+                    amount_usd=float(metrics["estimated_agent_spend_usd"])
+                    if "estimated_agent_spend_usd" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Estimated agent spend (excluded from FinOps actuals)",
+                )
+            ],
+            waterfalls=waterfalls or [],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            notes=["AgentCore/OTel costs are estimates only and do not enter FinOps actual totals."],
+        )
+
+    def latency(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="latency",
+                title="Latency and Performance",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("latency"),
+                kpis=[CostAmount(amount_usd=2100.0, basis="actual", label="P95 latency (ms proxy KPI)")],
+                waterfalls=[demo_data.demo_waterfall()],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        repo = LatencyRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view("latency", "Latency and Performance", filters, pagination)
+        metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
+        rows = [
+            {
+                "model": "aggregate",
+                "p50_ms": metrics.get("p50_ms"),
+                "p95_ms": metrics.get("p95_ms"),
+                "p99_ms": metrics.get("p99_ms"),
+                "error_rate": metrics.get("error_rate"),
+                "state": summary["state"],
+            }
+        ]
+        return self._envelope(
+            view="latency",
+            title="Latency and Performance",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=float(metrics["p95_ms"]) if "p95_ms" in metrics else None,
+                    basis="actual",
+                    label="P95 latency ms (not a dollar cost)",
+                )
+            ],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            notes=["Percentiles are never fabricated by averaging series percentiles."],
+        )
+
+    def rag(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="rag",
+                title="Knowledge Base and RAG Analytics",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("rag"),
+                kpis=[CostAmount(amount_usd=450.0, basis="estimated", label="Estimated RAG context spend")],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        repo = RagAnalyticsRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view(
+                "rag", "Knowledge Base and RAG Analytics", filters, pagination
+            )
+        metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
+        rows = [
+            {
+                "knowledge_base_id": "aggregate",
+                "avg_context_tokens": metrics.get("avg_retrieved_context_tokens"),
+                "empty_rate": metrics.get("empty_retrieval_rate"),
+                "estimated_usd": metrics.get("estimated_rag_context_spend_usd"),
+                "cost_basis": "estimated",
+            }
+        ]
+        return self._envelope(
+            view="rag",
+            title="Knowledge Base and RAG Analytics",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=float(metrics["knowledge_bases"])
+                    if "knowledge_bases" in metrics
+                    else None,
+                    basis="actual",
+                    label="Knowledge bases discovered",
+                )
+            ],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+        )
+
+    def storage(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="storage",
+                title="S3 and Vector Storage",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("storage"),
+                kpis=[CostAmount(amount_usd=298.0, basis="estimated", label="Estimated storage spend")],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        repo = StorageOptimizationRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return self._missing_view("storage", "S3 and Vector Storage", filters, pagination)
+        metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
+        rows = [
+            {
+                "resource": "aggregate",
+                "storage_gb": metrics.get("total_storage_gb") or metrics.get("vector_storage_gb"),
+                "reclaimable_gb": metrics.get("reclaimable_storage_gb"),
+                "estimated_usd": metrics.get("estimated_reclaimable_storage_spend_usd"),
+                "cost_basis": "estimated",
+            }
+        ]
+        return self._envelope(
+            view="storage",
+            title="S3 and Vector Storage",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=float(metrics["reclaimable_storage_gb"])
+                    if "reclaimable_storage_gb" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Reclaimable GB (estimate)",
+                )
+            ],
+            missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            notes=["Never classify unused objects from LastModified alone."],
+        )
+
+    def anomalies(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="anomalies",
+                title="Cost Anomalies",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("anomalies"),
+                kpis=[CostAmount(amount_usd=4400.0, basis="actual", label="Anomaly-linked actual spend")],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        snapshot = self._latest_finops()
+        if snapshot is None:
+            return self._missing_view("anomalies", "Cost Anomalies", filters, pagination)
+        rows = [
+            {
+                "anomaly_id": a.anomaly_id,
+                "type": a.anomaly_type,
+                "severity": a.severity,
+                "actual_usd": a.amount_usd,
+                "description": a.message,
+                "cost_basis": "actual",
+            }
+            for a in snapshot.anomalies
+        ]
+        return self._envelope(
+            view="anomalies",
+            title="Cost Anomalies",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=float(len(rows)),
+                    basis="actual",
+                    label="Anomaly count",
+                )
+            ],
+            missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+        )
+
+    def recommendations(
+        self, filters: GlobalFilters, pagination: PaginationParams
+    ) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="recommendations",
+                title="Recommendations",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("recommendations"),
+                kpis=[
+                    CostAmount(
+                        amount_usd=335.0,
+                        basis="projected",
+                        label="Projected savings midpoint (not guaranteed)",
+                    )
+                ],
+                notes=[
+                    "SYNTHETIC DEMO DATA — not from your AWS account",
+                    "Savings are never guaranteed; remediations are never auto-applied.",
+                ],
+                demo=True,
+            )
+        # Build context from available lens metrics.
+        metrics: dict[str, float] = {}
+        for repo_cls in (
+            FinOpsRepository,
+            PromptAnalyticsRepository,
+            AgentOpsRepository,
+            RagAnalyticsRepository,
+            StorageOptimizationRepository,
+        ):
+            repo = repo_cls(self.db_path)
+            repo.initialize()
+            summary = repo.latest_summary()
+            if summary and isinstance(summary.get("metrics"), dict):
+                for key, value in summary["metrics"].items():
+                    if isinstance(value, (int, float)):
+                        metrics[str(key)] = float(value)
+        engine = RecommendationEngineService(settings=self.config.recommendation_engine)
+        report = engine.evaluate(
+            build_context(
+                metrics=metrics,
+                account_id=filters.account_id,
+                environment=filters.environment,
+            )
+        )
+        rows = [
+            {
+                "finding_id": f.finding_id,
+                "severity": f.severity.value,
+                "title": f.title,
+                "projected_savings_low": f.projected_savings_usd_low,
+                "projected_savings_high": f.projected_savings_usd_high,
+                "confidence": f.confidence.value,
+                "savings_guaranteed": False,
+            }
+            for f in report.findings
+        ]
+        return self._envelope(
+            view="recommendations",
+            title="Recommendations",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=report.total_allocated_savings_usd,
+                    basis="projected",
+                    label="Allocated projected savings (not guaranteed)",
+                )
+            ],
+            missing=MissingDataBanner(state=report.state.value, message=report.summary),
+            details={"ruleset_version": report.ruleset_version, "report_id": report.report_id},
+            notes=["Projected savings are conservative ranges only."],
+        )
+
+    def simulator(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="simulator",
+                title="Savings Simulator",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("simulator"),
+                kpis=[
+                    CostAmount(
+                        amount_usd=1062.5,
+                        basis="projected",
+                        label="What-if projected midpoint (not guaranteed)",
+                    )
+                ],
+                notes=["SYNTHETIC DEMO DATA — what-if results are never guaranteed."],
+                demo=True,
+            )
+        metrics: dict[str, float] = {}
+        finops = self._latest_finops()
+        if finops:
+            metrics.update({k: float(v) for k, v in finops.metrics.items()})
+            metrics.setdefault(
+                "estimated_model_spend_usd",
+                sum(i.amount_usd for i in finops.line_items if i.basis == CostBasis.ESTIMATED),
+            )
+        engine = RecommendationEngineService(settings=self.config.recommendation_engine)
+        report = engine.evaluate(
+            build_context(metrics=metrics or {"estimated_model_spend_usd": 0.0})
+        )
+        rows = [
+            {
+                "scenario": w.scenario.value,
+                "baseline_usd": w.baseline_spend_usd,
+                "projected_savings_low": w.projected_savings_usd_low,
+                "projected_savings_high": w.projected_savings_usd_high,
+                "savings_guaranteed": False,
+            }
+            for w in report.what_if_results
+        ]
+        return self._envelope(
+            view="simulator",
+            title="Savings Simulator",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=sum(filter(None, (r["projected_savings_high"] for r in rows))) / 2
+                    if rows
+                    else None,
+                    basis="projected",
+                    label="Illustrative what-if total (do not stack with recommendations)",
+                )
+            ],
+            notes=[
+                "What-if savings overlap recommendation exclusivity groups — do not double count.",
+                "Savings are never guaranteed.",
+            ],
+        )
+
+    def graph(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            graph = {
+                "nodes": [
+                    {"id": "kb-claims", "label": "KB claims", "kind": "knowledge_base"},
+                    {"id": "agent-claims", "label": "claims-agent", "kind": "agent"},
+                    {"id": "model-sonnet", "label": "claude-3-5-sonnet", "kind": "model"},
+                    {"id": "s3-artifacts", "label": "s3://ai-artifacts", "kind": "s3"},
+                ],
+                "edges": [
+                    {
+                        "source": "agent-claims",
+                        "target": "kb-claims",
+                        "confidence": "confirmed",
+                    },
+                    {
+                        "source": "agent-claims",
+                        "target": "model-sonnet",
+                        "confidence": "confirmed",
+                    },
+                    {
+                        "source": "kb-claims",
+                        "target": "s3-artifacts",
+                        "confidence": "inferred",
+                    },
+                ],
+            }
+            return self._envelope(
+                view="graph",
+                title="Resource Dependency Graph",
+                filters=filters,
+                pagination=pagination,
+                rows=[],
+                kpis=[],
+                graph=graph,
+                notes=["SYNTHETIC DEMO DATA — edges labeled confirmed vs inferred."],
+                demo=True,
+            )
+        repo = InventoryRepository(self.db_path)
+        repo.initialize()
+        summary = repo.latest_snapshot_summary()
+        if summary is None:
+            return self._envelope(
+                view="graph",
+                title="Resource Dependency Graph",
+                filters=filters,
+                pagination=pagination,
+                rows=[],
+                kpis=[],
+                missing=MissingDataBanner(
+                    state="MISSING",
+                    message="No inventory snapshots. Run discover-inventory.",
+                ),
+                graph={"nodes": [], "edges": []},
+            )
+        snapshot_id = str(summary["snapshot_id"])
+        resources = repo.list_resources(snapshot_id)
+        edges = repo.list_edges(snapshot_id)
+        nodes = [
+            {
+                "id": r.resource_id,
+                "label": r.name or r.resource_id,
+                "kind": r.kind,
+                "account_id": r.account_id,
+                "region": r.region,
+            }
+            for r in resources[:500]
+        ]
+        edge_payload = [
+            {
+                "source": e.source_resource_id,
+                "target": e.target_resource_id,
+                "confidence": e.confidence,
+                "relationship": e.relationship_type,
+            }
+            for e in edges[:1000]
+        ]
+        return self._envelope(
+            view="graph",
+            title="Resource Dependency Graph",
+            filters=filters,
+            pagination=pagination,
+            rows=[],
+            kpis=[
+                CostAmount(amount_usd=float(len(nodes)), basis="actual", label="Nodes"),
+                CostAmount(amount_usd=float(len(edge_payload)), basis="actual", label="Edges"),
+            ],
+            graph={"nodes": nodes, "edges": edge_payload},
+            missing=MissingDataBanner(state=str(summary["state"]), message="Inventory dependency graph"),
+            notes=["Edges declare confirmed vs inferred confidence."],
+        )
+
+    def coverage(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            return self._envelope(
+                view="coverage",
+                title="Data Coverage and Configuration",
+                filters=filters,
+                pagination=pagination,
+                rows=demo_data.demo_table_rows("coverage"),
+                kpis=[],
+                details={
+                    "read_only": self.config.app.read_only,
+                    "allow_llm_invocations": self.config.app.allow_llm_invocations,
+                    "auth_enabled": self.config.api.auth_enabled,
+                    "demo_mode": True,
+                },
+                notes=["SYNTHETIC DEMO DATA — configuration values still reflect this process."],
+                demo=True,
+            )
+        rows = []
+        for name, repo in (
+            ("bedrock_finops", FinOpsRepository(self.db_path)),
+            ("prompt_analytics", PromptAnalyticsRepository(self.db_path)),
+            ("agentops", AgentOpsRepository(self.db_path)),
+            ("rag_optimization", RagAnalyticsRepository(self.db_path)),
+            ("latency_analysis", LatencyRepository(self.db_path)),
+            ("storage_optimization", StorageOptimizationRepository(self.db_path)),
+        ):
+            repo.initialize()
+            summary = repo.latest_summary()
+            rows.append(
+                {
+                    "lens": name,
+                    "state": summary["state"] if summary else "MISSING",
+                    "snapshot": summary["snapshot_id"] if summary else None,
+                }
+            )
+        inv = InventoryRepository(self.db_path)
+        inv.initialize()
+        inv_summary = inv.latest_snapshot_summary()
+        rows.append(
+            {
+                "lens": "inventory",
+                "state": inv_summary["state"] if inv_summary else "MISSING",
+                "snapshot": inv_summary["snapshot_id"] if inv_summary else None,
+            }
+        )
+        return self._envelope(
+            view="coverage",
+            title="Data Coverage and Configuration",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[],
+            details={
+                "read_only": self.config.app.read_only,
+                "allow_llm_invocations": self.config.app.allow_llm_invocations,
+                "auth_enabled": self.config.api.auth_enabled,
+                "demo_mode": self.config.api.demo_mode,
+                "enabled_accounts": sum(1 for a in self.config.aws.accounts if a.enabled),
+                "default_region": self.config.aws.default_region,
+            },
+            notes=["Missing lens snapshots are explicit — never treated as zero spend."],
+        )
+
+    def drilldown(
+        self,
+        filters: GlobalFilters,
+        pagination: PaginationParams,
+        *,
+        level: str,
+        parent_id: str | None = None,
+    ) -> DashboardEnvelope:
+        level = level.lower().strip()
+        if level not in {"month", "application", "agent", "invocation"}:
+            raise ValueError("level must be month, application, agent, or invocation")
+
+        if self.use_demo(filters):
+            next_map = {
+                "month": "application",
+                "application": "agent",
+                "agent": "invocation",
+                "invocation": None,
+            }
+            rows = [
+                {
+                    "id": f"demo-{level}-1",
+                    "label": f"Demo {level} row for {parent_id or 'root'}",
+                    "actual_usd": 1200.0 if level != "invocation" else None,
+                    "estimated_usd": 1150.0,
+                    "cost_basis": "actual" if level != "invocation" else "estimated",
+                    "next_level": next_map[level],
+                    "telemetry_available": level != "invocation" or True,
+                },
+                {
+                    "id": f"demo-{level}-2",
+                    "label": f"Demo {level} alternate",
+                    "actual_usd": 800.0 if level != "invocation" else None,
+                    "estimated_usd": 760.0,
+                    "cost_basis": "estimated",
+                    "next_level": next_map[level],
+                    "telemetry_available": True,
+                },
+            ]
+            return self._envelope(
+                view="drilldown",
+                title=f"Cost Drill-down ({level})",
+                filters=filters,
+                pagination=pagination,
+                rows=rows,
+                kpis=[],
+                details={"level": level, "parent_id": parent_id},
+                notes=[
+                    "SYNTHETIC DEMO DATA — not from your AWS account",
+                    "Invocation-level rows require prompt/agent telemetry.",
+                ],
+                demo=True,
+            )
+
+        if level == "month":
+            overview = self.overview(filters, pagination)
+            rows = [
+                {
+                    "id": r["period"],
+                    "label": r["period"],
+                    "actual_usd": r.get("actual_usd"),
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": "actual",
+                    "next_level": "application",
+                }
+                for r in (overview.table.rows if overview.table else [])
+            ]
+        elif level == "application":
+            apps = self.applications(filters, pagination)
+            rows = [
+                {
+                    "id": r["application"],
+                    "label": r["application"],
+                    "actual_usd": r.get("actual_usd"),
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": r.get("cost_basis"),
+                    "next_level": "agent",
+                }
+                for r in (apps.table.rows if apps.table else [])
+            ]
+        elif level == "agent":
+            agents = self.agents(filters, pagination)
+            rows = [
+                {
+                    "id": r.get("agent_id"),
+                    "label": r.get("agent_id"),
+                    "actual_usd": None,
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": "estimated",
+                    "next_level": "invocation",
+                }
+                for r in (agents.table.rows if agents.table else [])
+            ]
+        else:
+            rows = [
+                {
+                    "id": "telemetry-required",
+                    "label": "Individual invocations require prompt analytics records",
+                    "actual_usd": None,
+                    "estimated_usd": None,
+                    "cost_basis": "missing",
+                    "next_level": None,
+                    "telemetry_available": False,
+                }
+            ]
+        return self._envelope(
+            view="drilldown",
+            title=f"Cost Drill-down ({level})",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[],
+            details={"level": level, "parent_id": parent_id},
+            notes=["Drill-down stops when invocation telemetry is unavailable."],
+        )
+
+    def _missing_view(
+        self,
+        view: str,
+        title: str,
+        filters: GlobalFilters,
+        pagination: PaginationParams,
+        message: str | None = None,
+    ) -> DashboardEnvelope:
+        return self._envelope(
+            view=view,
+            title=title,
+            filters=filters,
+            pagination=pagination,
+            rows=[],
+            kpis=[CostAmount(amount_usd=None, basis="missing", label="No snapshot")],
+            missing=MissingDataBanner(
+                state="MISSING",
+                message=message or f"No data for {title}. Run the corresponding analyzer or enable demo mode.",
+            ),
+        )
+
+    def build_view(
+        self,
+        view: str,
+        filters: GlobalFilters,
+        pagination: PaginationParams,
+        **kwargs: Any,
+    ) -> DashboardEnvelope:
+        mapping = {
+            "overview": self.overview,
+            "models": self.models,
+            "applications": self.applications,
+            "users": self.users,
+            "prompts": self.prompts,
+            "agents": self.agents,
+            "latency": self.latency,
+            "rag": self.rag,
+            "storage": self.storage,
+            "anomalies": self.anomalies,
+            "recommendations": self.recommendations,
+            "simulator": self.simulator,
+            "graph": self.graph,
+            "coverage": self.coverage,
+        }
+        if view == "drilldown":
+            return self.drilldown(
+                filters,
+                pagination,
+                level=str(kwargs.get("level", "month")),
+                parent_id=kwargs.get("parent_id"),
+            )
+        handler = mapping.get(view)
+        if handler is None:
+            raise ValueError(f"unknown view: {view}")
+        return handler(filters, pagination)
