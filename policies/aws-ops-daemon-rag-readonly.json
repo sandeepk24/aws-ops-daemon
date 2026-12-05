@@ -1,0 +1,51 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AwsOpsDaemonRagReads",
+      "Effect": "Allow",
+      "Action": [
+        "aoss:BatchGetCollection",
+        "aoss:ListCollections",
+        "bedrock:GetDataSource",
+        "bedrock:GetIngestionJob",
+        "bedrock:GetKnowledgeBase",
+        "bedrock:GetKnowledgeBaseDocuments",
+        "bedrock:ListDataSources",
+        "bedrock:ListIngestionJobs",
+        "bedrock:ListKnowledgeBaseDocuments",
+        "bedrock:ListKnowledgeBases",
+        "bedrock:ListTagsForResource",
+        "cloudwatch:GetMetricData",
+        "cloudwatch:ListMetrics",
+        "logs:DescribeLogGroups",
+        "logs:FilterLogEvents",
+        "sts:GetCallerIdentity",
+        "xray:BatchGetTraces",
+        "xray:GetTraceSummaries"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AwsOpsDaemonRagAssumeRoles",
+      "Effect": "Allow",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/aws-ops-daemon-readonly"
+      ]
+    },
+    {
+      "Sid": "AwsOpsDaemonRagDenyMutatingAndGenerate",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:StartIngestionJob",
+        "bedrock:IngestKnowledgeBaseDocuments",
+        "bedrock:RetrieveAndGenerate",
+        "bedrock:RetrieveAndGenerateStream"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
