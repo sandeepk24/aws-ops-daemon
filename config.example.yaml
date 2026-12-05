@@ -205,6 +205,28 @@ storage_optimization:
   duplicate_group_min_size: 2
   require_dependency_validation_for_delete_recs: true
 
+agentops:
+  xray_traces_enabled: true
+  cloudwatch_logs_enabled: true
+  agentcore_insights_enabled: true
+  accept_provided_otel_spans: true
+  cloudwatch_log_group_names: []
+  max_query_window_hours: 24
+  max_traces_per_run: 100
+  max_log_events_per_run: 5000
+  max_insights_per_run: 50
+  incremental: true
+  include_event_payloads: false
+  excessive_model_invocations_threshold: 8
+  repeated_tool_call_min_count: 2
+  loop_cycle_min_count: 3
+  retry_amplification_threshold: 3
+  large_tool_result_chars_threshold: 50000
+  long_running_session_ms_threshold: 120000.0
+  multi_agent_hop_threshold: 4
+  estimated_input_token_usd: null
+  estimated_output_token_usd: null
+
 api:
   host: 127.0.0.1
   port: 8080

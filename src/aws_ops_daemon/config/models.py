@@ -414,6 +414,38 @@ class StorageOptimizationSettings(BaseModel):
     require_dependency_validation_for_delete_recs: bool = True
 
 
+class AgentOpsSettings(BaseModel):
+    """Agent execution analytics settings.
+
+    Reconstructs graphs from observed spans only. Incomplete traces are marked
+    explicitly — missing agent steps are never fabricated. Cost figures from
+    AgentCore/OTel spans are estimates and must not enter FinOps actual totals.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    xray_traces_enabled: bool = True
+    cloudwatch_logs_enabled: bool = True
+    agentcore_insights_enabled: bool = True
+    accept_provided_otel_spans: bool = True
+    cloudwatch_log_group_names: list[str] = Field(default_factory=list)
+    max_query_window_hours: int = Field(default=24, ge=1, le=24 * 14)
+    max_traces_per_run: int = Field(default=100, ge=1, le=2000)
+    max_log_events_per_run: int = Field(default=5000, ge=1, le=200_000)
+    max_insights_per_run: int = Field(default=50, ge=1, le=500)
+    incremental: bool = True
+    include_event_payloads: bool = False
+    excessive_model_invocations_threshold: int = Field(default=8, ge=2)
+    repeated_tool_call_min_count: int = Field(default=2, ge=2)
+    loop_cycle_min_count: int = Field(default=3, ge=2)
+    retry_amplification_threshold: int = Field(default=3, ge=2)
+    large_tool_result_chars_threshold: int = Field(default=50_000, ge=1)
+    long_running_session_ms_threshold: float = Field(default=120_000.0, ge=1.0)
+    multi_agent_hop_threshold: int = Field(default=4, ge=2)
+    estimated_input_token_usd: float | None = None
+    estimated_output_token_usd: float | None = None
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -431,6 +463,7 @@ class AppConfig(BaseModel):
     storage_optimization: StorageOptimizationSettings = Field(
         default_factory=StorageOptimizationSettings
     )
+    agentops: AgentOpsSettings = Field(default_factory=AgentOpsSettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":
