@@ -12,6 +12,7 @@ build/
 venv/
 node_modules/
 frontend/dist/
+*.tsbuildinfo
 config.yaml
 .env
 .env.*
