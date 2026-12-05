@@ -14,7 +14,7 @@ def build_collector_registry(config: AppConfig | None = None) -> dict[str, Colle
     return {
         "bedrock_finops": BedrockFinOpsCollector(config=config),
         "agentops": AgentOpsCollector(),
-        "prompt_analytics": PromptAnalyticsCollector(),
+        "prompt_analytics": PromptAnalyticsCollector(config=config),
         "rag_optimization": RagOptimizationCollector(),
         "latency_analysis": LatencyAnalysisCollector(config=config),
     }

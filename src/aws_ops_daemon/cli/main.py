@@ -29,6 +29,10 @@ from aws_ops_daemon.latency.api_catalog import validate_latency_api_catalog
 from aws_ops_daemon.latency.iam_policy import write_latency_least_privilege_policy
 from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.latency.service import LatencyAnalysisService
+from aws_ops_daemon.prompts.api_catalog import validate_prompts_api_catalog
+from aws_ops_daemon.prompts.iam_policy import write_prompts_least_privilege_policy
+from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
+from aws_ops_daemon.prompts.service import PromptAnalyticsService
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.schemas.common import MissingDataEnvelope, MissingDataState
 
@@ -49,6 +53,7 @@ def _initialize_database(config: AppConfig) -> None:
     InventoryRepository(config.storage.sqlite_path).initialize()
     FinOpsRepository(config.storage.sqlite_path).initialize()
     LatencyRepository(config.storage.sqlite_path).initialize()
+    PromptAnalyticsRepository(config.storage.sqlite_path).initialize()
 
 
 @app.command("validate-config")
@@ -60,7 +65,8 @@ def validate_config(config_path: ConfigPathOption = Path("config.yaml")) -> None
         f"read_only={config.app.read_only} allow_llm_invocations={config.app.allow_llm_invocations} "
         f"finops_ce={config.finops.cost_explorer_enabled} "
         f"finops_cur={config.finops.cur_athena.enabled} "
-        f"latency_cw={config.latency.cloudwatch_enabled}"
+        f"latency_cw={config.latency.cloudwatch_enabled} "
+        f"prompts_cw={config.prompts.cloudwatch_logs_enabled}"
     )
 
 
@@ -79,7 +85,7 @@ def collect(
     dry_run: bool = typer.Option(True, "--dry-run/--execute"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run a lens collector. Bedrock FinOps and latency analysis support --execute."""
+    """Run a lens collector. FinOps, latency, and prompt analytics support --execute."""
     container = _build_container(config_path)
     window = CollectionWindow.from_lookback_hours(container.config.aws.collection.default_lookback_hours)
     registry = build_collector_registry(container.config)
@@ -198,12 +204,47 @@ def generate_latency_policy(
     typer.echo(f"wrote least-privilege latency policy to {path}")
 
 
+@app.command("analyze-prompts")
+def analyze_prompts(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    persist: bool = typer.Option(True, "--persist/--no-persist"),
+) -> None:
+    """Run secure Bedrock invocation-log / prompt analytics."""
+    container = _build_container(config_path)
+    service = PromptAnalyticsService(
+        config=container.config,
+        session_factory=container.session_factory,
+    )
+    snapshot = service.analyze(persist=persist)
+    typer.echo(
+        "prompt analytics snapshot "
+        f"id={snapshot.snapshot_id} state={snapshot.state.value} "
+        f"records={len(snapshot.records)} expensive={len(snapshot.expensive_prompts)} "
+        f"duplicates={len(snapshot.duplicates)}"
+    )
+
+
+@app.command("generate-prompts-policy")
+def generate_prompts_policy(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    output: Path = typer.Option(Path("policies/aws-ops-daemon-prompts-readonly.json"), "--output"),
+) -> None:
+    """Generate a least-privilege IAM policy for invocation-log analytics APIs."""
+    config = load_config(config_path)
+    validate_prompts_api_catalog()
+    role_arns = [account.role_arn for account in config.aws.accounts]
+    path = write_prompts_least_privilege_policy(
+        output, role_arns=role_arns, settings=config.prompts
+    )
+    typer.echo(f"wrote least-privilege prompts policy to {path}")
+
+
 @app.command("analyze")
 def analyze(
     config_path: ConfigPathOption = Path("config.yaml"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run analytics for a lens (Bedrock FinOps and latency analysis are implemented)."""
+    """Run analytics for a lens (FinOps, latency, and prompt analytics are implemented)."""
     container = _build_container(config_path)
     registry = build_analytics_registry(container.config)
     engine = registry.get(lens)
