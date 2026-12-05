@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from aws_ops_daemon.analytics import build_analytics_registry
 from aws_ops_daemon.api.schemas import (
+    AgentOpsSummaryResponse,
     ConfigStatusResponse,
     FinOpsSummaryResponse,
     HealthResponse,
@@ -160,6 +161,23 @@ def create_app(container: ApplicationContainer) -> FastAPI:
                 message="No storage optimization snapshots have been persisted yet."
             )
         return StorageOptimizationSummaryResponse(
+            snapshot_id=str(latest["snapshot_id"]),
+            created_at=str(latest["created_at"]),
+            state=str(latest["state"]),
+            summary=str(latest["summary"]),
+            metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
+        )
+
+    @app.get("/agentops/latest", response_model=AgentOpsSummaryResponse)
+    def agentops_latest() -> AgentOpsSummaryResponse:
+        repository = AgentOpsRepository(container.config.storage.sqlite_path)
+        repository.initialize()
+        latest = repository.latest_summary()
+        if latest is None:
+            return AgentOpsSummaryResponse(
+                message="No AgentOps snapshots have been persisted yet."
+            )
+        return AgentOpsSummaryResponse(
             snapshot_id=str(latest["snapshot_id"]),
             created_at=str(latest["created_at"]),
             state=str(latest["state"]),

@@ -1,6 +1,7 @@
 """Analytics registry."""
 
-from aws_ops_daemon.analytics.base import AnalyticsEngine, StubAnalyticsEngine
+from aws_ops_daemon.analytics.agentops import AgentOpsAnalyticsEngine
+from aws_ops_daemon.analytics.base import AnalyticsEngine
 from aws_ops_daemon.analytics.bedrock_finops import BedrockFinOpsAnalyticsEngine
 from aws_ops_daemon.analytics.latency import LatencyAnalysisAnalyticsEngine
 from aws_ops_daemon.analytics.prompts import PromptAnalyticsEngine
@@ -13,7 +14,7 @@ def build_analytics_registry(config: AppConfig | None = None) -> dict[str, Analy
     """Build the analytics engine registry."""
     return {
         "bedrock_finops": BedrockFinOpsAnalyticsEngine(config=config),
-        "agentops": StubAnalyticsEngine("agentops"),
+        "agentops": AgentOpsAnalyticsEngine(config=config),
         "prompt_analytics": PromptAnalyticsEngine(config=config),
         "rag_optimization": RagOptimizationAnalyticsEngine(config=config),
         "latency_analysis": LatencyAnalysisAnalyticsEngine(config=config),

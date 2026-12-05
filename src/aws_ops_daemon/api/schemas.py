@@ -119,3 +119,16 @@ class StorageOptimizationSummaryResponse(BaseModel):
     summary: str | None = None
     metrics: dict[str, float] | None = None
     message: str | None = None
+
+
+class AgentOpsSummaryResponse(BaseModel):
+    """Latest AgentOps execution analytics snapshot summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: str | None = None
+    created_at: str | None = None
+    state: str | None = None
+    summary: str | None = None
+    metrics: dict[str, float] | None = None
+    message: str | None = None
