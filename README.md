@@ -8,7 +8,7 @@
 - RAG optimization
 - Latency analysis
 
-Inventory discovery, Bedrock FinOps, latency analysis, prompt/invocation-log analytics, and Knowledge Base / RAG analytics are implemented (read-only). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. AgentOps remains a stub. LLM invocation stays disabled by default.
+Inventory discovery, Bedrock FinOps, latency analysis, prompt/invocation-log analytics, Knowledge Base / RAG analytics, and AI storage optimization are implemented (read-only). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. AgentOps remains a stub. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -85,6 +85,7 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - `bedrock-telemetry` attaches sanitized requestMetadata and OpenTelemetry spans without changing app responses or retry behavior.
 - AgentOps lens collectors remain stubs.
 - RAG analytics never starts ingestion or RetrieveAndGenerate; evaluation Retrieve is opt-in and budget-limited.
+- Storage optimization prefers S3 Inventory/Storage Lens, never deletes AWS resources, and never downloads source documents unless explicitly authorized.
 
 ## Application telemetry SDK
 

@@ -20,6 +20,7 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 | Prompt analytics | **Implemented** (secure Bedrock invocation-log analytics) |
 | AgentOps | Scaffold only (stub collector / analytics / recommendations) |
 | RAG optimization | **Implemented** (KB discovery, passive retrieval analytics, optional eval) |
+| Storage optimization | **Implemented** (AI S3 + vector backends, Inventory/Lens-first) |
 
 **Hard defaults**
 
@@ -49,7 +50,8 @@ aws-ops-daemon/
 │   ├── aws-ops-daemon-finops-readonly.json
 │   ├── aws-ops-daemon-latency-readonly.json
 │   ├── aws-ops-daemon-prompts-readonly.json
-│   └── aws-ops-daemon-rag-readonly.json
+│   ├── aws-ops-daemon-rag-readonly.json
+│   └── aws-ops-daemon-storage-opt-readonly.json
 ├── src/aws_ops_daemon/
 │   ├── config/          # Pydantic settings + YAML loader
 │   ├── aws/             # STS AssumeRole session factory + guards
@@ -142,7 +144,7 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 
 ## 8. Configuration surface
 
-`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, and `rag.*` blocks (thresholds, budgets, optional evaluation gates).
+`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, `rag.*`, and `storage_optimization.*` blocks (thresholds, budgets, optional evaluation gates, Inventory/Lens preferences).
 
 ---
 
@@ -155,12 +157,13 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 | `policies/aws-ops-daemon-latency-readonly.json` | CloudWatch metrics (+ optional X-Ray) |
 | `policies/aws-ops-daemon-prompts-readonly.json` | CloudWatch Logs + approved S3 invocation logs |
 | `policies/aws-ops-daemon-rag-readonly.json` | Bedrock KB reads + CloudWatch/logs (+ optional Retrieve for eval) |
+| `policies/aws-ops-daemon-storage-opt-readonly.json` | AI S3 / vector storage reads (deny deletes/mutations) |
 
 ---
 
 ## 10. Tests
 
-`pytest` covers config, inventory, FinOps, latency, prompt analytics, and RAG analytics (catalog guards, chunking/ingestion, passive parsing, eval metrics, `/rag/latest`).
+`pytest` covers config, inventory, FinOps, latency, prompt analytics, RAG analytics, and storage optimization (association, Inventory/Lens preference, duplicate ETag caveats, dependency-gated recommendations, `/storage/latest`).
 
 ---
 
@@ -194,6 +197,15 @@ As previously documented.
 - Passive CloudWatch/logs/trace retrieval analytics
 - Optional authorized evaluation metrics
 - Recommendations with risks/migration/validation
+- Service/repo + collector/analytics/CLI/API wiring
+- Tests + docs
+
+### Storage optimization
+- Config settings + models + API catalog/IAM
+- AI S3 association + Inventory/Storage Lens collectors
+- Duplicate detection with ETag caveats
+- Vector backend utilization analytics
+- Dependency-validated recommendations
 - Service/repo + collector/analytics/CLI/API wiring
 - Tests + docs
 
@@ -256,7 +268,38 @@ aws-ops-daemon collect --lens rag_optimization --execute --config config.yaml
 
 ---
 
-## 14. Still not built (next candidates)
+## 14. Phase H — AI storage optimization
+
+Implemented in `src/aws_ops_daemon/storage_opt/`.
+
+### Scope
+
+- Identify S3 linked to Knowledge Bases, invocation logs, AgentCore, and RAG apps
+- Prefer S3 Inventory and Storage Lens over full-bucket scans
+- Analyze object counts/sizes/classes, versioning, noncurrent versions, lifecycle, incomplete multipart uploads, and access activity
+- Detect duplicate candidates via checksums/metadata; ETag-only matches are inconclusive
+- Analyze OpenSearch Serverless/managed, Aurora PostgreSQL, and S3 Vectors utilization
+- Find overlapping Knowledge Base datasets
+- Recommend lifecycle, dedupe, retention, consolidation, and right-sizing with dependency validation
+
+### Hard guards
+
+- Never classify unused from LastModified alone
+- Never download source documents unless explicitly authorized
+- Never modify or delete AWS resources
+
+### CLI / API
+
+```bash
+aws-ops-daemon generate-storage-policy --config config.yaml
+aws-ops-daemon analyze-storage --config config.yaml
+aws-ops-daemon analyze --lens storage_optimization --config config.yaml
+# GET /storage/latest
+```
+
+---
+
+## 15. Still not built (next candidates)
 
 - AgentOps collectors/engines (still stubs)
 - Frontend wiring to live API snapshot routes
@@ -265,7 +308,7 @@ aws-ops-daemon collect --lens rag_optimization --execute --config config.yaml
 
 ---
 
-## 15. Quickstart reminder
+## 16. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon
@@ -281,6 +324,7 @@ aws-ops-daemon analyze-finops --config config.yaml
 aws-ops-daemon analyze-latency --config config.yaml
 aws-ops-daemon analyze-prompts --config config.yaml
 aws-ops-daemon analyze-rag --config config.yaml
+aws-ops-daemon analyze-storage --config config.yaml
 aws-ops-daemon serve --config config.yaml
 ```
 

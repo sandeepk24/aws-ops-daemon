@@ -151,4 +151,4 @@ Inventory discovery validates and uses these installed botocore services/operati
 - `s3vectors`: `ListVectorBuckets`
 - `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
 
-Lens collectors for AgentOps remain stubs. Bedrock FinOps, latency analysis, prompt analytics, and RAG optimization collectors are implemented and must not perform writes or LLM invocations by default. RAG analytics never calls `StartIngestionJob` or `RetrieveAndGenerate`; `Retrieve` is evaluation-only behind explicit config gates.
+Lens collectors for AgentOps remain stubs. Bedrock FinOps, latency analysis, prompt analytics, RAG optimization, and storage optimization collectors are implemented and must not perform writes or LLM invocations by default. RAG analytics never calls `StartIngestionJob` or `RetrieveAndGenerate`; `Retrieve` is evaluation-only behind explicit config gates. Storage optimization prefers S3 Inventory and Storage Lens over full-bucket scans, never classifies unused objects from LastModified alone, validates dependencies before delete/archive recommendations, and never modifies AWS resources.
