@@ -33,6 +33,10 @@ from aws_ops_daemon.prompts.api_catalog import validate_prompts_api_catalog
 from aws_ops_daemon.prompts.iam_policy import write_prompts_least_privilege_policy
 from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.prompts.service import PromptAnalyticsService
+from aws_ops_daemon.rag.api_catalog import validate_rag_api_catalog
+from aws_ops_daemon.rag.iam_policy import write_rag_least_privilege_policy
+from aws_ops_daemon.rag.repository import RagAnalyticsRepository
+from aws_ops_daemon.rag.service import RagAnalyticsService
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.schemas.common import MissingDataEnvelope, MissingDataState
 
@@ -54,6 +58,7 @@ def _initialize_database(config: AppConfig) -> None:
     FinOpsRepository(config.storage.sqlite_path).initialize()
     LatencyRepository(config.storage.sqlite_path).initialize()
     PromptAnalyticsRepository(config.storage.sqlite_path).initialize()
+    RagAnalyticsRepository(config.storage.sqlite_path).initialize()
 
 
 @app.command("validate-config")
@@ -66,7 +71,8 @@ def validate_config(config_path: ConfigPathOption = Path("config.yaml")) -> None
         f"finops_ce={config.finops.cost_explorer_enabled} "
         f"finops_cur={config.finops.cur_athena.enabled} "
         f"latency_cw={config.latency.cloudwatch_enabled} "
-        f"prompts_cw={config.prompts.cloudwatch_logs_enabled}"
+        f"prompts_cw={config.prompts.cloudwatch_logs_enabled} "
+        f"rag_kb={config.rag.discover_knowledge_bases}"
     )
 
 
@@ -85,7 +91,7 @@ def collect(
     dry_run: bool = typer.Option(True, "--dry-run/--execute"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run a lens collector. FinOps, latency, and prompt analytics support --execute."""
+    """Run a lens collector. FinOps, latency, prompts, and RAG support --execute."""
     container = _build_container(config_path)
     window = CollectionWindow.from_lookback_hours(container.config.aws.collection.default_lookback_hours)
     registry = build_collector_registry(container.config)
@@ -239,12 +245,52 @@ def generate_prompts_policy(
     typer.echo(f"wrote least-privilege prompts policy to {path}")
 
 
+@app.command("analyze-rag")
+def analyze_rag(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    persist: bool = typer.Option(True, "--persist/--no-persist"),
+) -> None:
+    """Run Knowledge Base / RAG analytics (passive telemetry; no RetrieveAndGenerate)."""
+    container = _build_container(config_path)
+    service = RagAnalyticsService(
+        config=container.config,
+        session_factory=container.session_factory,
+    )
+    snapshot = service.analyze(persist=persist)
+    typer.echo(
+        "rag analytics snapshot "
+        f"id={snapshot.snapshot_id} state={snapshot.state.value} "
+        f"kbs={len(snapshot.knowledge_bases)} sources={len(snapshot.data_sources)} "
+        f"jobs={len(snapshot.ingestion_jobs)} recommendations={len(snapshot.recommendations)}"
+    )
+
+
+@app.command("generate-rag-policy")
+def generate_rag_policy(
+    config_path: ConfigPathOption = Path("config.yaml"),
+    output: Path = typer.Option(Path("policies/aws-ops-daemon-rag-readonly.json"), "--output"),
+    include_retrieve: bool = typer.Option(
+        False,
+        "--include-retrieve/--no-include-retrieve",
+        help="Include bedrock:Retrieve for authorized evaluation only.",
+    ),
+) -> None:
+    """Generate a least-privilege IAM policy for RAG analytics APIs."""
+    config = load_config(config_path)
+    validate_rag_api_catalog()
+    role_arns = [account.role_arn for account in config.aws.accounts]
+    path = write_rag_least_privilege_policy(
+        output, role_arns=role_arns, include_retrieve=include_retrieve
+    )
+    typer.echo(f"wrote least-privilege RAG policy to {path}")
+
+
 @app.command("analyze")
 def analyze(
     config_path: ConfigPathOption = Path("config.yaml"),
     lens: str = typer.Option("bedrock_finops", "--lens"),
 ) -> None:
-    """Run analytics for a lens (FinOps, latency, and prompt analytics are implemented)."""
+    """Run analytics for a lens (FinOps, latency, prompts, and RAG are implemented)."""
     container = _build_container(config_path)
     registry = build_analytics_registry(container.config)
     engine = registry.get(lens)

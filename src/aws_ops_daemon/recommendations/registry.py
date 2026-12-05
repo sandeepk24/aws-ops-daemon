@@ -4,6 +4,7 @@ from aws_ops_daemon.recommendations.base import RecommendationRule, StubRecommen
 from aws_ops_daemon.recommendations.bedrock_finops import BedrockFinOpsRecommendationRule
 from aws_ops_daemon.recommendations.latency import LatencyAnalysisRecommendationRule
 from aws_ops_daemon.recommendations.prompts import PromptAnalyticsRecommendationRule
+from aws_ops_daemon.recommendations.rag import RagOptimizationRecommendationRule
 
 
 def build_recommendation_registry() -> dict[str, RecommendationRule]:
@@ -12,6 +13,6 @@ def build_recommendation_registry() -> dict[str, RecommendationRule]:
         "bedrock_finops": BedrockFinOpsRecommendationRule(),
         "agentops": StubRecommendationRule("agentops"),
         "prompt_analytics": PromptAnalyticsRecommendationRule(),
-        "rag_optimization": StubRecommendationRule("rag_optimization"),
+        "rag_optimization": RagOptimizationRecommendationRule(),
         "latency_analysis": LatencyAnalysisRecommendationRule(),
     }

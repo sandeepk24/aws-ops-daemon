@@ -13,6 +13,7 @@ from aws_ops_daemon.api.schemas import (
     LatencySummaryResponse,
     LensStatusItem,
     PromptAnalyticsSummaryResponse,
+    RagAnalyticsSummaryResponse,
     StatusResponse,
 )
 from aws_ops_daemon.collectors import build_collector_registry
@@ -21,6 +22,7 @@ from aws_ops_daemon.finops.repository import FinOpsRepository
 from aws_ops_daemon.inventory.repository import InventoryRepository
 from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
+from aws_ops_daemon.rag.repository import RagAnalyticsRepository
 from aws_ops_daemon.recommendations import build_recommendation_registry
 from aws_ops_daemon.recommendations.base import StubRecommendationRule
 from aws_ops_daemon.analytics.base import StubAnalyticsEngine
@@ -122,6 +124,23 @@ def create_app(container: ApplicationContainer) -> FastAPI:
                 message="No prompt analytics snapshots have been persisted yet."
             )
         return PromptAnalyticsSummaryResponse(
+            snapshot_id=str(latest["snapshot_id"]),
+            created_at=str(latest["created_at"]),
+            state=str(latest["state"]),
+            summary=str(latest["summary"]),
+            metrics=latest["metrics"] if isinstance(latest["metrics"], dict) else None,
+        )
+
+    @app.get("/rag/latest", response_model=RagAnalyticsSummaryResponse)
+    def rag_latest() -> RagAnalyticsSummaryResponse:
+        repository = RagAnalyticsRepository(container.config.storage.sqlite_path)
+        repository.initialize()
+        latest = repository.latest_summary()
+        if latest is None:
+            return RagAnalyticsSummaryResponse(
+                message="No RAG analytics snapshots have been persisted yet."
+            )
+        return RagAnalyticsSummaryResponse(
             snapshot_id=str(latest["snapshot_id"]),
             created_at=str(latest["created_at"]),
             state=str(latest["state"]),
