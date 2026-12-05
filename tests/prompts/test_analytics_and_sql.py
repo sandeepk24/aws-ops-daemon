@@ -1,8 +1,7 @@
 from pathlib import Path
 
-import sqlite3
-
 from aws_ops_daemon.config.models import PromptAnalyticsSettings
+from aws_ops_daemon.db.sqlite_util import connect_sqlite
 from aws_ops_daemon.prompts.analytics import analyze_invocation_records
 from aws_ops_daemon.prompts.fingerprint import HmacFingerprinter
 from aws_ops_daemon.prompts.models import LogSourceKind
@@ -19,7 +18,7 @@ from aws_ops_daemon.config.models import (
     FeatureFlags,
     StorageSettings,
 )
-from aws_ops_daemon.prompts.sql import PROMPT_SQL_QUERIES, get_prompt_sql
+from aws_ops_daemon.prompts.sql import PROMPT_SQL_QUERIES, execute_allowlisted_query
 from aws_ops_daemon.schemas.common import MissingDataState
 from tests.prompts.synthetic import converse_event
 
@@ -135,11 +134,10 @@ def test_service_with_synthetic_records_and_sql(tmp_path: Path) -> None:
     assert all(r.principal_arn is None for r in snapshot.records)
     assert all(r.raw_content_persisted is False for r in snapshot.records)
 
-    repo = PromptAnalyticsRepository(config.storage.sqlite_path)
-    # Ensure SQL library queries execute against persisted redacted table.
-    with sqlite3.connect(config.storage.sqlite_path) as connection:
+    PromptAnalyticsRepository(config.storage.sqlite_path)
+    # Ensure allowlisted SQL executes against the persisted redacted table.
+    with connect_sqlite(config.storage.sqlite_path) as connection:
         for query in PROMPT_SQL_QUERIES:
-            sql = query.sql
             params: dict[str, object] = {
                 "top_n": 10,
                 "min_count": 2,
@@ -148,10 +146,8 @@ def test_service_with_synthetic_records_and_sql(tmp_path: Path) -> None:
                 "output_threshold": 4000,
                 "rag_threshold": 1000,
             }
-            # sqlite3 supports named params only if present; filter to used ones.
-            used = {k: v for k, v in params.items() if f":{k}" in sql}
-            rows = connection.execute(sql, used).fetchall()
+            used = {k: v for k, v in params.items() if f":{k}" in query.sql}
+            rows = execute_allowlisted_query(connection, name=query.name, params=used)
             assert isinstance(rows, list)
-        coverage_query = get_prompt_sql("coverage_gaps")
-        row = connection.execute(coverage_query.sql).fetchone()
-        assert row[0] == 4
+        coverage_rows = execute_allowlisted_query(connection, name="coverage_gaps")
+        assert coverage_rows[0][0] == 4
