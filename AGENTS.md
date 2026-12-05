@@ -28,6 +28,7 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Never infer individual user identities from shared IAM roles; use keyed HMAC fingerprints for pseudonymous attribution.
 - Application telemetry SDK changes belong in `packages/bedrock_telemetry` and must remain fail-open (never break caller retries/responses).
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
+- Deterministic recommendation engine rules live in versioned YAML under `recommendations/rulesets/`; never claim guaranteed savings; never auto-apply remediations; overlapping findings must share exclusivity-group savings budgets.
 
 ## Working Conventions
 

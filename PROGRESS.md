@@ -21,6 +21,7 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 | AgentOps | **Implemented** (AgentCore/OTel/X-Ray graphs, anti-patterns, waterfalls) |
 | RAG optimization | **Implemented** (KB discovery, passive retrieval analytics, optional eval) |
 | Storage optimization | **Implemented** (AI S3 + vector backends, Inventory/Lens-first) |
+| Deterministic recommendations | **Implemented** (versioned YAML rules, what-if, ranked projected savings) |
 
 **Hard defaults**
 
@@ -62,7 +63,7 @@ aws-ops-daemon/
 │   ├── prompts/         # Secure Bedrock invocation-log analytics
 │   ├── collectors/      # FinOps + latency + prompts real; others stubs
 │   ├── analytics/       # FinOps + latency + prompts real; others stubs
-│   ├── recommendations/ # FinOps + latency + prompts real; others stubs
+│   ├── recommendations/ # Per-lens rules + deterministic YAML engine/rulesets
 │   ├── db/              # Generic SQLite lens snapshot scaffold
 │   ├── api/             # FastAPI routes
 │   ├── cli/             # Typer commands
@@ -145,7 +146,19 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 
 ## 8. Configuration surface
 
-`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, `rag.*`, `storage_optimization.*`, and `agentops.*` blocks (thresholds, budgets, optional evaluation gates, Inventory/Lens preferences).
+`config.example.yaml` includes `finops.*`, `latency.*`, `prompts.*`, `rag.*`, `storage_optimization.*`, `agentops.*`, and `recommendation_engine.*` blocks (thresholds, budgets, optional evaluation gates, Inventory/Lens preferences, ruleset path/version, conservative factor).
+
+---
+
+## 8b. Deterministic recommendation engine
+
+Implemented in `src/aws_ops_daemon/recommendations/engine/` with ruleset `recommendations/rulesets/v1/default.yaml`:
+
+- Rules: excessive prompt tokens, oversized outputs, repeated prefixes, low cache utilization, expensive model selection, excessive agent iterations, repeated tool calls, RAG context inflation, unnecessary retries, ingestion churn, oversized vector DBs, storage inefficiencies
+- Findings include severity, account/environment/resource, evidence, period, root cause, cost, projected savings range, confidence, effort, quality/security risks, remediation, validation, rollback
+- What-if: model substitution, input/output token reduction, prompt caching, reduced agent invocations, RAG context reduction
+- Conservative factor + exclusivity groups prevent double-counted savings; `auto_apply_remediations` and `claim_guaranteed_savings` are hard-false
+- CLI: `recommend`; API: `GET /recommendations/ruleset`, `POST /recommendations/evaluate`
 
 ---
 
@@ -165,7 +178,7 @@ aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
 
 ## 10. Tests
 
-`pytest` covers config, inventory, FinOps, latency, prompt analytics, RAG analytics, storage optimization, and AgentOps (graph incompleteness, anti-patterns, waterfalls, `/agentops/latest`).
+`pytest` covers config, inventory, FinOps, latency, prompt analytics, RAG analytics, storage optimization, AgentOps (graph incompleteness, anti-patterns, waterfalls, `/agentops/latest`), and the deterministic recommendation engine (ruleset load, allocation, what-if, ranking, API).
 
 ---
 
@@ -351,7 +364,28 @@ aws-ops-daemon analyze --lens agentops --config config.yaml
 
 ---
 
-## 16. Still not built (next candidates)
+## 16. Phase J — Deterministic recommendation engine
+
+Implemented in `src/aws_ops_daemon/recommendations/engine/` + `recommendations/rulesets/v1/default.yaml`.
+
+```bash
+aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json
+# GET /recommendations/ruleset
+# POST /recommendations/evaluate
+```
+
+### AgentOps / recommendation engine commits (high level)
+
+- Finding models + YAML schema + config safety defaults
+- Versioned twelve-rule pack with exclusivity groups
+- Evaluator + anti-double-count allocator
+- What-if simulator
+- Ranking + CLI/API wiring
+- Tests + docs
+
+---
+
+## 17. Still not built (next candidates)
 
 - Frontend wiring to live API snapshot routes
 - Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)
@@ -359,7 +393,7 @@ aws-ops-daemon analyze --lens agentops --config config.yaml
 
 ---
 
-## 17. Quickstart reminder
+## 18. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon
@@ -377,6 +411,7 @@ aws-ops-daemon analyze-prompts --config config.yaml
 aws-ops-daemon analyze-rag --config config.yaml
 aws-ops-daemon analyze-storage --config config.yaml
 aws-ops-daemon analyze-agentops --config config.yaml
+aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json
 aws-ops-daemon serve --config config.yaml
 ```
 

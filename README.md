@@ -8,7 +8,7 @@
 - RAG optimization
 - Latency analysis
 
-Inventory discovery, Bedrock FinOps, AgentOps, latency analysis, prompt/invocation-log analytics, Knowledge Base / RAG analytics, and AI storage optimization are implemented (read-only). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. LLM invocation stays disabled by default.
+Inventory discovery, Bedrock FinOps, AgentOps, latency analysis, prompt/invocation-log analytics, Knowledge Base / RAG analytics, and AI storage optimization are implemented (read-only). A deterministic YAML recommendation engine ranks projected savings with anti-double-counting and a what-if simulator (never auto-applies remediations). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -52,7 +52,9 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
    `export AWS_OPS_DAEMON_PROMPT_HMAC_KEY=...`  # required for stable fingerprints
    `aws-ops-daemon generate-prompts-policy --config config.yaml`
    `aws-ops-daemon analyze-prompts --config config.yaml`
-9. Start the API:
+9. Evaluate deterministic recommendations from a metrics JSON file (projected savings only):
+   `aws-ops-daemon recommend --config config.yaml --metrics-json metrics.json`
+10. Start the API:
    `aws-ops-daemon serve --config config.yaml`
 
 For the frontend:
@@ -86,6 +88,7 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - AgentOps reconstructs graphs from observed spans only and never fabricates missing steps.
 - RAG analytics never starts ingestion or RetrieveAndGenerate; evaluation Retrieve is opt-in and budget-limited.
 - Storage optimization prefers S3 Inventory/Storage Lens, never deletes AWS resources, and never downloads source documents unless explicitly authorized.
+- The recommendation engine never claims guaranteed savings, never auto-applies remediations, and allocates overlapping findings through exclusivity-group budgets.
 
 ## Application telemetry SDK
 

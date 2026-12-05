@@ -68,7 +68,19 @@ Implemented in the `prompts` package as secure Bedrock invocation-log analytics:
 
 ### RAG Optimization
 
-Designed to surface retrieval quality indicators, chunking trade-offs, grounding issues, and context waste.
+Implemented in the `rag` package: Knowledge Base discovery, passive retrieval analytics, optional evaluation, and ingestion/churn indicators. CLI: `analyze-rag`; API: `GET /rag/latest`.
+
+### Deterministic Recommendation Engine
+
+Implemented in `recommendations/engine` with versioned YAML rulesets (`recommendations/rulesets/v1/default.yaml`):
+
+- Twelve anti-pattern rules (prompt tokens, outputs, prefixes, cache, model selection, agent iterations, tool repeats, RAG context, retries, ingestion churn, vector DB size, storage inefficiencies)
+- Rich findings: ID, severity, account/environment/resource, evidence, period, root-cause hypothesis, estimated cost, projected savings range, confidence, effort, quality/security risks, remediation, validation, rollback
+- Exclusivity groups + conservative factor prevent overlapping findings from double-counting savings
+- What-if simulator for model substitution, input/output token reduction, prompt caching, reduced agent invocations, and RAG context reduction
+- Ranked by allocated financial impact, confidence, implementation effort, and operational risk
+- Never claims guaranteed savings; never auto-applies remediations
+- CLI: `recommend`; API: `GET /recommendations/ruleset`, `POST /recommendations/evaluate`
 
 ### Latency Analysis
 
