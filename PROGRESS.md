@@ -17,8 +17,8 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 | Bedrock FinOps | **Implemented** (Cost Explorer, CUR/Athena, Pricing, analytics) |
 | Inventory / resource discovery | **Implemented** (read-only multi-account discovery + graph) |
 | Latency analysis | **Implemented** (CloudWatch discovery/collection + performance analytics) |
+| Prompt analytics | **Implemented** (secure Bedrock invocation-log analytics) |
 | AgentOps | Scaffold only (stub collector / analytics / recommendations) |
-| Prompt analytics | Scaffold only |
 | RAG optimization | Scaffold only |
 
 **Hard defaults**
@@ -29,6 +29,7 @@ This document summarizes what has been built to date for the AWS AI Lens / Bedro
 - Explicit missing-data states (`AVAILABLE` / `PARTIAL` / `MISSING` / `ERROR`)
 - Never invent Bedrock prices
 - Never invent global percentiles by averaging series percentiles
+- Never persist raw prompts/responses by default; never infer users from shared roles
 
 ---
 
@@ -46,16 +47,18 @@ aws-ops-daemon/
 ├── policies/
 │   ├── aws-ops-daemon-inventory-readonly.json
 │   ├── aws-ops-daemon-finops-readonly.json
-│   └── aws-ops-daemon-latency-readonly.json
+│   ├── aws-ops-daemon-latency-readonly.json
+│   └── aws-ops-daemon-prompts-readonly.json
 ├── src/aws_ops_daemon/
 │   ├── config/          # Pydantic settings + YAML loader
 │   ├── aws/             # STS AssumeRole session factory + guards
 │   ├── inventory/       # Resource discovery + dependency graph
 │   ├── finops/          # Bedrock cost analytics engine
 │   ├── latency/         # CloudWatch metrics + model performance analytics
-│   ├── collectors/      # Lens collectors (FinOps + latency real; others stubs)
-│   ├── analytics/       # Lens engines (FinOps + latency real; others stubs)
-│   ├── recommendations/ # Rules (FinOps + latency real; others stubs)
+│   ├── prompts/         # Secure Bedrock invocation-log analytics
+│   ├── collectors/      # FinOps + latency + prompts real; others stubs
+│   ├── analytics/       # FinOps + latency + prompts real; others stubs
+│   ├── recommendations/ # FinOps + latency + prompts real; others stubs
 │   ├── db/              # Generic SQLite lens snapshot scaffold
 │   ├── api/             # FastAPI routes
 │   ├── cli/             # Typer commands
@@ -63,251 +66,129 @@ aws-ops-daemon/
 │   ├── logging/         # Structured JSON logging
 │   └── schemas/         # MissingDataEnvelope, shared types
 ├── frontend/            # Vite React TS dashboard scaffold
-└── tests/               # Unit tests (config, inventory, finops, latency, api, session)
+└── tests/               # Unit tests (config, inventory, finops, latency, prompts, api)
 ```
 
 ---
 
-## 3. Phase A — Platform scaffold
+## 3–5. Phases A–C (scaffold, inventory, FinOps)
 
-Created as a new **public** GitHub repo under `sandeepk24`, with modular boundaries and staged commits.
-
-### Delivered
-
-- `pyproject.toml`, package layout, MIT license, `.gitignore`
-- Docs: `README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `AGENTS.md`
-- `.cursor/rules` for backend/frontend conventions
-- Config validation (Pydantic) + rejection of static AWS keys
-- Structured logging + simple DI container
-- AWS session factory (host credential chain → STS AssumeRole)
-- Collector / analytics / recommendation **interfaces** and registries
-- FastAPI health / config / status routes
-- Typer CLI: `validate-config`, `serve`, `collect` (dry-run), `analyze`
-- React/Vite frontend with FinOps, AgentOps, Prompts, RAG, Latency pages
-- Initial unit tests for config, schemas, session mocking, API health
-
-### Not in scaffold
-
-- No collector AWS calls yet (at that stage)
-- No pricing/cost logic yet
-
----
-
-## 4. Phase B — AWS resource discovery & inventory
-
-Implemented a full **read-only inventory** module.
-
-### Discovers
-
-- Bedrock foundation + custom models
-- Application / system inference profiles
-- Provisioned throughput
-- Bedrock Agents, aliases, versions
-- AgentCore runtimes, gateways, memories
-- Knowledge Bases, data sources, embedding models
-- OpenSearch Serverless + other vector stores / S3 Vectors
-- Associated S3 buckets/prefixes (from KB data sources only)
-- Model invocation logging configuration
-- Resource tags and model capabilities
-
-### Platform behaviors
-
-- Multi-account / multi-region via STS AssumeRole
-- Pagination, bounded concurrency, adaptive retries
-- Credential refresh before STS expiry
-- Regional availability detection + partial-failure handling
-- Dependency graph with **confirmed** vs **inferred** edges
-- Timestamped SQLite snapshots (`inventory_*` tables)
-- Botocore-validated API allowlist + generated least-privilege IAM policy
-- Never modifies AWS resources
-
-### CLI / API
-
-```bash
-aws-ops-daemon discover-inventory --config config.yaml
-aws-ops-daemon generate-inventory-policy --config config.yaml
-# GET /inventory/latest
-```
-
----
-
-## 5. Phase C — Bedrock cost analytics (FinOps)
-
-Implemented the **Bedrock FinOps** engine in `src/aws_ops_daemon/finops/`.
-
-### Data sources
-
-- AWS Cost Explorer (`ce:GetCostAndUsage`, forecasts, tags/dimensions)
-- Configurable CUR / CUR 2.0 Athena datasets
-- AWS Price List API (`pricing:GetProducts`) for a **versioned** model pricing catalog
-
-### Cost semantics
-
-| Concept | Meaning |
-|---|---|
-| `actual` | Billed dollars from CE/CUR |
-| `estimated` | Usage × verified price rates |
-| `allocated` | Actual dollars attributed via tags/dimensions |
-| `unattributed` | Actual dollars that could not be attributed |
-
-Categories separated where attribution is supported:
-
-- Inference, embedding, reranking, guardrails
-- Provisioned throughput
-- AgentCore
-- Vector storage, S3, observability
-
-### Analytics features
-
-- Daily / weekly / monthly aggregations
-- Grouping by account, region, model, usage type, operation, inference profile, cost allocation tags
-- Per-invocation cost estimates (input/output/cache/context) using verified rates only
-- Reconciliation of estimated vs actual at compatible grains
-- Anomalies: spend growth, spikes, expensive models, idle provisioned capacity
-- Monthly forecasts, historical trends, cost per successful request
-- **Double-counting prevention:** CUR preferred over CE for actuals; invocation / AgentCore estimates never enter actual totals
-- Missing prices stay `MISSING` — never invented
-
-### CLI / API
-
-```bash
-aws-ops-daemon generate-finops-policy --config config.yaml
-aws-ops-daemon analyze-finops --config config.yaml
-aws-ops-daemon analyze --lens bedrock_finops --config config.yaml
-aws-ops-daemon collect --lens bedrock_finops --execute --config config.yaml
-# GET /finops/latest
-```
+Unchanged in substance from prior progress: platform scaffold, read-only inventory discovery, and Bedrock FinOps cost analytics are implemented. See git history and earlier sections in ARCHITECTURE.md for details.
 
 ---
 
 ## 6. Phase D — CloudWatch metrics & latency analysis
 
-Implemented the **latency / model-performance** engine in `src/aws_ops_daemon/latency/`.
+Implemented in `src/aws_ops_daemon/latency/`:
 
-### Discovery-first telemetry
+- Discovery-first CloudWatch metrics for Bedrock / AgentCore / Knowledge Base namespaces
+- Window-scoped P50/P95/P99 (never averaged across series), rates, correlations, span breakdowns, bottlenecks
+- Bounded query windows, incremental watermarks, query/datapoint budgets
+- CLI: `analyze-latency`, `generate-latency-policy`; API: `GET /latency/latest`
 
-- Preferred namespaces are **candidates only** (`AWS/Bedrock`, AgentCore, Knowledge Base variants)
-- `ListMetrics` discovers which metric names and dimension combinations actually exist
-- Collectors never assume every model publishes identical telemetry
+---
 
-### Metrics collected when published
+## 7. Phase E — Secure Bedrock invocation-log analytics (prompt lens)
 
-- Invocation counts
-- Input / output tokens
-- Cache-read / cache-write tokens
-- Invocation latency and time-to-first-token
-- Throttles, client errors, server errors
-- Quota utilization / concurrent invocations where available
+Implemented in `src/aws_ops_daemon/prompts/`.
+
+### Sources
+
+- CloudWatch Logs (`FilterLogEvents`) for configured / discovered log groups
+- Approved S3 destinations only (`ListObjectsV2` / `GetObject`); discovered buckets are refused until allowlisted
+
+### Parsing
+
+- Converse, ConverseStream, InvokeModel, InvokeModelWithResponseStream
+- Model-specific adapters (Anthropic, Titan, Llama, Mistral, generic)
+- Extracts request ID, model ID, timestamp, IAM principal fingerprint, request metadata, input/output/cache tokens, latency, structural prompt metrics
+
+### Security
+
+- Keyed HMAC fingerprints (`AWS_OPS_DAEMON_PROMPT_HMAC_KEY`) for prompts, prefixes, templates, and principals
+- Shared/assumed roles fingerprint to the role only — session names never become user identity
+- Raw prompts/responses not persisted by default; raw principal ARNs omitted
+- `UntrustedText` opaque wrapper; log filter blocks payload dumps
+- Prompt content treated as untrusted data, never executable instructions
 
 ### Analytics
 
-- Window-scoped P50 / P95 / P99 via CloudWatch ExtendedStatistics
-- **Never** compute global percentiles by averaging individual series percentiles
-- Throughput, error-rate, throttle-rate
-- Output tokens per second when latency + token telemetry are compatible
-- Correlations: prompt size, output size, model choice, time windows, throttling
-- Optional X-Ray span breakdown: model / retrieval / tool / orchestration / application
-- Model-level and application-level bottleneck findings with evidence
+- Most expensive prompts / templates
+- Top users (pseudonymous) and applications by estimated spend / token proxy
+- System prompt size and conversation history growth
+- Repeated static prefixes and duplicate requests
+- Excessive tools, tool-result context, output generation, identifiable RAG context
+- Prompt cost and latency distributions from raw samples
+- Coverage reports: missing metadata, missing logs, unattributed estimated costs
 
-### Cost controls
+### SQL + tests
 
-- Bounded `max_query_window_hours`
-- Incremental watermarks per account/region
-- Caps on metric queries and datapoints per run
-- Batched `GetMetricData` calls
+- Reusable SQL library in `prompts/sql/queries.py` over redacted tables
+- Synthetic invocation-record fixtures drive automated tests
 
 ### CLI / API
 
 ```bash
-aws-ops-daemon generate-latency-policy --config config.yaml
-aws-ops-daemon analyze-latency --config config.yaml
-aws-ops-daemon analyze --lens latency_analysis --config config.yaml
-aws-ops-daemon collect --lens latency_analysis --execute --config config.yaml
-# GET /latency/latest
+export AWS_OPS_DAEMON_PROMPT_HMAC_KEY=...
+aws-ops-daemon generate-prompts-policy --config config.yaml
+aws-ops-daemon analyze-prompts --config config.yaml
+aws-ops-daemon analyze --lens prompt_analytics --config config.yaml
+aws-ops-daemon collect --lens prompt_analytics --execute --config config.yaml
+# GET /prompts/latest
 ```
 
 ---
 
-## 7. Configuration surface
+## 8. Configuration surface
 
-`config.example.yaml` includes:
-
-- App safety flags (`read_only`, `allow_llm_invocations`)
-- Multi-account AWS topology (`role_arn`, regions, parallelism)
-- Feature flags per lens
-- `finops.*` block (CE / Pricing / CUR Athena / thresholds)
-- `latency.*` block:
-  - CloudWatch / optional X-Ray toggles
-  - Preferred namespaces and metric name candidates
-  - Query window, query budget, datapoint budget, period
-  - Statistics + extended percentile statistics
-  - Incremental refresh and bottleneck thresholds
+`config.example.yaml` includes `finops.*`, `latency.*`, and `prompts.*` blocks (destinations, HMAC env var, persistence defaults, thresholds, budgets).
 
 ---
 
-## 8. IAM policies generated
+## 9. IAM policies generated
 
 | File | Purpose |
 |---|---|
-| `policies/aws-ops-daemon-inventory-readonly.json` | Inventory discovery read APIs + AssumeRole |
-| `policies/aws-ops-daemon-finops-readonly.json` | CE / Pricing / Athena read APIs + AssumeRole |
-| `policies/aws-ops-daemon-latency-readonly.json` | CloudWatch (+ optional X-Ray) read APIs + AssumeRole |
-
-Derived from botocore-validated allowlists (`inventory/api_catalog.py`, `finops/api_catalog.py`, `latency/api_catalog.py`).
-
----
-
-## 9. Tests
-
-Latency landing adds coverage for config defaults, API catalog/policy, repository watermarks, discovery-without-assumptions, percentile refusal, rates/tokens-per-sec, span classification, correlations/bottlenecks, and `/latency/latest`.
-
-Run: `pytest`
+| `policies/aws-ops-daemon-inventory-readonly.json` | Inventory discovery |
+| `policies/aws-ops-daemon-finops-readonly.json` | CE / Pricing / Athena |
+| `policies/aws-ops-daemon-latency-readonly.json` | CloudWatch metrics (+ optional X-Ray) |
+| `policies/aws-ops-daemon-prompts-readonly.json` | CloudWatch Logs + approved S3 invocation logs |
 
 ---
 
-## 10. Commit history (high level)
+## 10. Tests
 
-### Scaffold
-- Project bootstrap, docs, config, core AWS/session, collector/analytics stubs, API/CLI, frontend, initial tests
+`pytest` covers config, inventory, FinOps, latency, and prompt analytics (secure parsing, HMAC attribution, analytics/SQL on synthetic logs, `/prompts/latest`).
 
-### Inventory
-- STS credential metadata refresh
-- Inventory models / API catalog / read-only clients
-- Discoverers (Bedrock, AgentCore, KB, vector, S3)
-- Dependency graph + SQLite snapshots
-- CLI/API wiring + docs/tests
+---
 
-### FinOps
-- FinOps config (CE + CUR Athena)
-- Cost models + API catalog + IAM policy
-- Versioned pricing catalog (no invented rates)
-- CE + CUR sources + dedup attribution
-- Reconciliation, anomalies, forecasts, persistence
+## 11. Commit history (high level)
+
+### Scaffold / Inventory / FinOps / Latency
+As previously documented.
+
+### Prompt analytics
+- Secure invocation-log config settings
+- Models + API catalog + IAM policy
+- Secure parsers, HMAC fingerprints, redaction
+- CloudWatch Logs + approved S3 collectors
+- Analytics, coverage reports, SQL query library
+- Orchestration + redacted snapshot persistence
 - Collector / analytics / recommendations / CLI / API wiring
-- FinOps tests + docs
-
-### Latency
-- Latency CloudWatch config settings
-- Performance models + API catalog + IAM policy
-- Metric discovery + bounded GetMetricData collection
-- Percentiles / rates / correlations / spans / bottlenecks
-- Multi-account orchestration + snapshot persistence
-- Collector / analytics / recommendations / CLI / API wiring
-- Latency tests + docs
+- Synthetic tests + docs
 
 ---
 
-## 11. Still not built (next candidates)
+## 12. Still not built (next candidates)
 
-- AgentOps, prompt, and RAG **collectors/engines** (still stubs)
-- Frontend wiring to live `/finops/latest`, `/inventory/latest`, and `/latency/latest` data
-- Invocation-log and AgentCore-span **ingestion pipelines** (estimate/span hooks exist; producers not fully built)
-- Deeper inventory → FinOps join (e.g. automatic idle-PT utilization from CloudWatch)
+- AgentOps and RAG **collectors/engines** (still stubs)
+- Frontend wiring to live API snapshot routes
+- Deeper inventory → FinOps join (e.g. idle-PT utilization from CloudWatch)
 - CI workflow, packaging/release automation, deployment manifests
 
 ---
 
-## 12. Quickstart reminder
+## 13. Quickstart reminder
 
 ```bash
 cd /Users/sandeepkgoru/aws-ops-daemon
@@ -315,10 +196,13 @@ cp config.example.yaml config.yaml
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 
+export AWS_OPS_DAEMON_PROMPT_HMAC_KEY=replace-me
+
 aws-ops-daemon validate-config --config config.yaml
 aws-ops-daemon discover-inventory --config config.yaml
 aws-ops-daemon analyze-finops --config config.yaml
 aws-ops-daemon analyze-latency --config config.yaml
+aws-ops-daemon analyze-prompts --config config.yaml
 aws-ops-daemon serve --config config.yaml
 ```
 

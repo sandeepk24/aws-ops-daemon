@@ -44,7 +44,18 @@ Designed to summarize agent execution health, tool-use trends, failure patterns,
 
 ### Prompt Analytics
 
-Designed to track prompt variants, prompt safety signals, and prompt-to-outcome correlations.
+Implemented in the `prompts` package as secure Bedrock invocation-log analytics:
+
+- CloudWatch Logs and **approved** S3 invocation-log destinations only
+- Parsers for Converse, ConverseStream, InvokeModel, InvokeModelWithResponseStream with model-specific adapters
+- Extracts request ID, model ID, timestamp, IAM principal fingerprint, metadata, tokens, cache tokens, latency
+- Keyed HMAC fingerprints for repeated prompts / prefixes and pseudonymous attribution
+- Never infers individual users from shared IAM role sessions; raw principal ARNs are not persisted
+- Raw prompts/responses are not persisted by default; application logs block raw payload dumps
+- Prompt content is treated as untrusted data (opaque `UntrustedText`), never as executable instructions
+- Analytics: expensive templates, top spenders, system/history growth, duplicates, tool/RAG/output bloat, cost/latency distributions, coverage gaps
+- Reusable SQL library over redacted fingerprint tables
+- CLI: `analyze-prompts`, `generate-prompts-policy`; API: `GET /prompts/latest`
 
 ### RAG Optimization
 
@@ -122,4 +133,4 @@ Inventory discovery validates and uses these installed botocore services/operati
 - `s3vectors`: `ListVectorBuckets`
 - `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
 
-Lens collectors for AgentOps / prompt / RAG remain stubs. Bedrock FinOps and latency analysis collectors are implemented and must not perform writes or LLM invocations by default.
+Lens collectors for AgentOps / RAG remain stubs. Bedrock FinOps, latency analysis, and prompt analytics collectors are implemented and must not perform writes or LLM invocations by default.

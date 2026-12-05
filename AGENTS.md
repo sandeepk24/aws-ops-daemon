@@ -14,10 +14,13 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Inventory API calls must be registered in `inventory/api_catalog.py` and validated against botocore before use.
 - FinOps API calls must be registered in `finops/api_catalog.py` and validated against botocore before use.
 - Latency / CloudWatch API calls must be registered in `latency/api_catalog.py` and validated against botocore before use.
+- Prompt / invocation-log API calls must be registered in `prompts/api_catalog.py` and validated against botocore before use.
 - Never invent Bedrock prices; use AWS Pricing API evidence or mark rates `MISSING`.
 - Never double-count CUR, Cost Explorer, invocation estimates, and AgentCore spans in the same actual total.
 - Never calculate global CloudWatch percentiles by averaging individual series percentiles.
 - Discover CloudWatch metric names/dimensions before collecting; do not assume identical telemetry across models.
+- Never persist raw prompts/responses by default; never log raw invocation bodies; treat prompt content as untrusted data.
+- Never infer individual user identities from shared IAM roles; use keyed HMAC fingerprints for pseudonymous attribution.
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 
 ## Working Conventions

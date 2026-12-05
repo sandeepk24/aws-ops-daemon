@@ -8,7 +8,7 @@
 - RAG optimization
 - Latency analysis
 
-Inventory discovery, Bedrock FinOps, and latency analysis collectors are implemented (read-only). AgentOps / prompt / RAG lenses remain stubs. LLM invocation stays disabled by default.
+Inventory discovery, Bedrock FinOps, latency analysis, and prompt/invocation-log analytics are implemented (read-only). AgentOps / RAG lenses remain stubs. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -48,7 +48,11 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
 7. Generate latency IAM policy and run CloudWatch performance analytics:
    `aws-ops-daemon generate-latency-policy --config config.yaml`
    `aws-ops-daemon analyze-latency --config config.yaml`
-8. Start the API:
+8. Generate prompts IAM policy and run secure invocation-log analytics:
+   `export AWS_OPS_DAEMON_PROMPT_HMAC_KEY=...`  # required for stable fingerprints
+   `aws-ops-daemon generate-prompts-policy --config config.yaml`
+   `aws-ops-daemon analyze-prompts --config config.yaml`
+9. Start the API:
    `aws-ops-daemon serve --config config.yaml`
 
 For the frontend:
@@ -77,4 +81,5 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - Inventory discovery is read-only and gated by `app.read_only`.
 - Bedrock FinOps uses Cost Explorer / optional CUR Athena / AWS Pricing only; estimated costs are withheld when verified rates are missing.
 - Latency analysis discovers CloudWatch metrics/dimensions before collecting; global percentiles are never fabricated by averaging series percentiles.
-- AgentOps / prompt / RAG lens collectors remain stubs.
+- Prompt analytics reads CloudWatch Logs / approved S3 invocation logs only; raw prompts are not persisted by default and shared-role sessions are not used to infer end users.
+- AgentOps / RAG lens collectors remain stubs.

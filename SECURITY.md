@@ -28,6 +28,10 @@ The application is designed to use the build host's AWS credential chain, includ
 - Pricing rows without AWS Price List evidence are marked `MISSING`; the platform never invents token rates.
 - Latency / CloudWatch APIs are allowlisted in `latency/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-latency-readonly.json` before attaching roles. Optional X-Ray span APIs remain disabled unless `latency.xray_spans_enabled` is true.
 - CloudWatch collection uses bounded windows and query/datapoint budgets to limit GetMetricData cost.
+- Prompt / invocation-log APIs are allowlisted in `prompts/api_catalog.py`. Generate `policies/aws-ops-daemon-prompts-readonly.json`. S3 reads are restricted to `prompts.approved_s3_destinations`.
+- Invocation-log HMAC keys come from `prompts.hmac_key_env_var` (environment), never static config credentials.
+- Raw prompts/responses are not persisted by default (`persist_raw_content: false`). Principal ARNs are replaced with keyed fingerprints; shared-role sessions are never used to infer end-user identity.
+- Prompt bodies are treated as untrusted data and must not appear in application logs.
 
 ## Write Safety
 
