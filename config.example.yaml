@@ -227,6 +227,16 @@ agentops:
   estimated_input_token_usd: null
   estimated_output_token_usd: null
 
+recommendation_engine:
+  enabled: true
+  ruleset_path: null
+  ruleset_version: null
+  conservative_factor: 0.7
+  default_environment: unspecified
+  prevent_double_counting: true
+  auto_apply_remediations: false
+  claim_guaranteed_savings: false
+
 api:
   host: 127.0.0.1
   port: 8080

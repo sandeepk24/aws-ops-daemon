@@ -446,6 +446,39 @@ class AgentOpsSettings(BaseModel):
     estimated_output_token_usd: float | None = None
 
 
+class RecommendationEngineSettings(BaseModel):
+    """Deterministic YAML-driven recommendation engine settings.
+
+    Never claims guaranteed savings and never auto-applies remediations.
+    Overlapping findings share savings budgets via exclusivity groups.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    ruleset_path: Path | None = None
+    ruleset_version: str | None = None
+    conservative_factor: float = Field(default=0.7, ge=0.1, le=1.0)
+    default_environment: str = "unspecified"
+    prevent_double_counting: bool = True
+    auto_apply_remediations: bool = False
+    claim_guaranteed_savings: bool = False
+
+    @model_validator(mode="after")
+    def enforce_safety_defaults(self) -> "RecommendationEngineSettings":
+        if self.auto_apply_remediations:
+            raise ValueError(
+                "recommendation_engine.auto_apply_remediations must remain false; "
+                "remediations are never applied automatically"
+            )
+        if self.claim_guaranteed_savings:
+            raise ValueError(
+                "recommendation_engine.claim_guaranteed_savings must remain false; "
+                "savings are projected ranges only"
+            )
+        return self
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -464,6 +497,9 @@ class AppConfig(BaseModel):
         default_factory=StorageOptimizationSettings
     )
     agentops: AgentOpsSettings = Field(default_factory=AgentOpsSettings)
+    recommendation_engine: RecommendationEngineSettings = Field(
+        default_factory=RecommendationEngineSettings
+    )
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":
