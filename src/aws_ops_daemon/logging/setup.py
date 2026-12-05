@@ -6,16 +6,18 @@ import json
 import logging
 from datetime import UTC, datetime
 
+from aws_ops_daemon.ops.sanitize import sanitize_text
+
 
 class JsonFormatter(logging.Formatter):
-    """Render log records as JSON objects."""
+    """Render log records as JSON objects with credential redaction."""
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {
             "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": sanitize_text(record.getMessage()),
         }
         request_id = getattr(record, "request_id", None)
         if request_id is not None:
