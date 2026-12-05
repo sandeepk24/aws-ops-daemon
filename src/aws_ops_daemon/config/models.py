@@ -156,10 +156,11 @@ class CurAthenaSettings(BaseModel):
     enabled: bool = False
     cur_version: str = Field(default="CUR_2_0", pattern=r"^(CUR_1_0|CUR_2_0)$")
     workgroup: str | None = None
-    database: str | None = None
-    table: str | None = None
+    # Identifiers are interpolated into Athena SQL — restrict to safe characters only.
+    database: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{1,255}$")
+    table: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{1,255}$")
     output_s3_uri: str | None = None
-    catalog: str = "AwsDataCatalog"
+    catalog: str = Field(default="AwsDataCatalog", pattern=r"^[A-Za-z0-9_]{1,255}$")
     query_timeout_seconds: int = Field(default=120, ge=10, le=3600)
     max_queries_per_run: int = Field(default=20, ge=1, le=200)
     max_scanned_bytes_per_run: int | None = Field(default=None, ge=1)
@@ -322,6 +323,8 @@ class PromptAnalyticsSettings(BaseModel):
     incremental: bool = True
     persist_raw_content: bool = False
     hmac_key_env_var: str = "AWS_OPS_DAEMON_PROMPT_HMAC_KEY"
+    # When false (default), missing HMAC env var is a hard error — no predictable fallback.
+    allow_insecure_hmac_fallback: bool = False
     fingerprint_prefix_chars: int = Field(default=512, ge=32, le=8192)
     expensive_prompt_top_n: int = Field(default=25, ge=1, le=500)
     duplicate_similarity_min_count: int = Field(default=2, ge=2, le=1000)
@@ -460,6 +463,7 @@ class AgentOpsSettings(BaseModel):
     large_tool_result_chars_threshold: int = Field(default=50_000, ge=1)
     long_running_session_ms_threshold: float = Field(default=120_000.0, ge=1.0)
     multi_agent_hop_threshold: int = Field(default=4, ge=2)
+    # Operator-supplied estimate rates only — never treated as AWS Pricing API evidence.
     estimated_input_token_usd: float | None = None
     estimated_output_token_usd: float | None = None
 

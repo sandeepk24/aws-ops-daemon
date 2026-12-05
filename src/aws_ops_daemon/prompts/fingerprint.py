@@ -24,11 +24,17 @@ class HmacFingerprinter:
 
     @classmethod
     def from_settings(cls, settings: PromptAnalyticsSettings) -> "HmacFingerprinter":
-        raw = os.environ.get(settings.hmac_key_env_var, "")
+        raw = os.environ.get(settings.hmac_key_env_var, "").strip()
         if not raw:
-            # Deterministic process-local fallback keeps unit tests working, but
-            # production should set the env var. Fingerprints are still keyed.
-            raw = f"insecure-dev-fallback:{settings.hmac_key_env_var}"
+            if settings.allow_insecure_hmac_fallback:
+                # Explicit opt-in for local/unit runs only — never default in production.
+                raw = f"insecure-dev-fallback:{settings.hmac_key_env_var}"
+            else:
+                raise ValueError(
+                    f"Missing HMAC key env var {settings.hmac_key_env_var}. "
+                    "Set it for pseudonymous attribution, or set "
+                    "prompts.allow_insecure_hmac_fallback=true only for local development."
+                )
         return cls(key=raw.encode("utf-8"), prefix_chars=settings.fingerprint_prefix_chars)
 
     def fingerprint_text(self, text: UntrustedText | str, *, purpose: str) -> str:

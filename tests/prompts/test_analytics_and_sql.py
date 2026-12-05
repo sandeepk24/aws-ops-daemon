@@ -124,7 +124,8 @@ def test_analytics_findings_from_synthetic_records() -> None:
     assert coverage.unattributed_estimated_cost_records >= 1
 
 
-def test_service_with_synthetic_records_and_sql(tmp_path: Path) -> None:
+def test_service_with_synthetic_records_and_sql(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AWS_OPS_DAEMON_PROMPT_HMAC_KEY", "unit-test-hmac-key")
     config = _config(tmp_path)
     settings = config.prompts
     records = _records(settings)

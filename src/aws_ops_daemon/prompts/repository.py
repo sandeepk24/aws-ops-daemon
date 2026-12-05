@@ -90,14 +90,16 @@ class PromptAnalyticsRepository:
             )
 
     def save_snapshot(self, snapshot: PromptAnalyticsSnapshot) -> None:
-        # Safety: never persist raw_content_persisted rows when policy forbids it.
+        # Safety: drop raw-persisted rows that lack a redacted preview (no-op filter was a bug).
         safe_records = [
-            record if not record.raw_content_persisted or record.redacted_preview is not None else record
+            record
             for record in snapshot.records
+            if (not record.raw_content_persisted) or (record.redacted_preview is not None)
         ]
         for record in safe_records:
             if record.principal_arn is not None:
                 record.principal_arn = None
+        safe_snapshot = snapshot.model_copy(update={"records": safe_records})
         with connect_sqlite(self._database_path) as connection:
             connection.execute(
                 """
@@ -106,17 +108,17 @@ class PromptAnalyticsRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    snapshot.snapshot_id,
-                    snapshot.created_at.isoformat(),
-                    snapshot.state.value,
-                    snapshot.summary,
-                    json.dumps(snapshot.metrics),
-                    snapshot.coverage.model_dump_json(),
-                    snapshot.model_dump_json(),
+                    safe_snapshot.snapshot_id,
+                    safe_snapshot.created_at.isoformat(),
+                    safe_snapshot.state.value,
+                    safe_snapshot.summary,
+                    json.dumps(safe_snapshot.metrics),
+                    safe_snapshot.coverage.model_dump_json(),
+                    safe_snapshot.model_dump_json(),
                 ),
             )
             for record in safe_records:
-                self._insert_record(connection, snapshot.snapshot_id, record)
+                self._insert_record(connection, safe_snapshot.snapshot_id, record)
 
     def _insert_record(
         self,
