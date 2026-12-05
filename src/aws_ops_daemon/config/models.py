@@ -207,6 +207,71 @@ class FinOpsSettings(BaseModel):
     cur_athena: CurAthenaSettings = Field(default_factory=CurAthenaSettings)
 
 
+class LatencySettings(BaseModel):
+    """CloudWatch metrics and model performance analytics settings.
+
+    Preferred namespaces are discovery *candidates* only. Collectors must call
+    ``ListMetrics`` / discover dimension combinations rather than assuming every
+    model publishes identical telemetry.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cloudwatch_enabled: bool = True
+    xray_spans_enabled: bool = False
+    preferred_namespaces: list[str] = Field(
+        default_factory=lambda: [
+            "AWS/Bedrock",
+            "AWS/Bedrock/AgentCore",
+            "AWS/BedrockAgentCore",
+            "AWS/Bedrock/KnowledgeBases",
+            "AWS/Bedrock/KnowledgeBase",
+        ]
+    )
+    metric_name_candidates: list[str] = Field(
+        default_factory=lambda: [
+            "Invocations",
+            "InvocationLatency",
+            "InvocationClientErrors",
+            "InvocationServerErrors",
+            "InvocationThrottles",
+            "InputTokenCount",
+            "OutputTokenCount",
+            "CacheReadInputTokenCount",
+            "CacheWriteInputTokenCount",
+            "CacheReadTokenCount",
+            "CacheWriteTokenCount",
+            "TimeToFirstToken",
+            "InvocationTimeToFirstByte",
+            "ModelInvocationTotalTime",
+            "ModelLatency",
+            "RetrievalLatency",
+            "NumberOfDataSourcesQueried",
+            "KnowledgeBaseInvocations",
+            "GetTokenUsage",
+            "ConcurrentInvocations",
+            "InvocationQuotaUtilization",
+            "ModelInvocationThrottles",
+            "ModelInvocationClientErrors",
+            "ModelInvocationServerErrors",
+        ]
+    )
+    max_query_window_hours: int = Field(default=24, ge=1, le=24 * 14)
+    max_metric_queries_per_run: int = Field(default=120, ge=1, le=1000)
+    max_datapoints_per_run: int = Field(default=20000, ge=100, le=500_000)
+    get_metric_data_batch_size: int = Field(default=100, ge=1, le=500)
+    period_seconds: int = Field(default=300, ge=60, le=86400)
+    statistics: list[str] = Field(
+        default_factory=lambda: ["Sum", "Average", "SampleCount", "Maximum"]
+    )
+    extended_statistics: list[str] = Field(default_factory=lambda: ["p50", "p95", "p99"])
+    incremental: bool = True
+    high_latency_p95_ms_threshold: float = Field(default=5000.0, ge=0.0)
+    high_error_rate_threshold: float = Field(default=0.05, ge=0.0, le=1.0)
+    high_throttle_rate_threshold: float = Field(default=0.02, ge=0.0, le=1.0)
+    bottleneck_share_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
+
+
 class AppConfig(BaseModel):
     """Top-level application configuration."""
 
@@ -218,6 +283,7 @@ class AppConfig(BaseModel):
     features: FeatureFlags = Field(default_factory=FeatureFlags)
     api: ApiSettings = Field(default_factory=ApiSettings)
     finops: FinOpsSettings = Field(default_factory=FinOpsSettings)
+    latency: LatencySettings = Field(default_factory=LatencySettings)
 
     @classmethod
     def validate_raw_config(cls, raw_config: dict[str, Any]) -> "AppConfig":

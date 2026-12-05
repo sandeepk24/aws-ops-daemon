@@ -76,6 +76,56 @@ finops:
     catalog: AwsDataCatalog
     query_timeout_seconds: 120
 
+latency:
+  cloudwatch_enabled: true
+  xray_spans_enabled: false
+  preferred_namespaces:
+    - AWS/Bedrock
+    - AWS/Bedrock/AgentCore
+    - AWS/BedrockAgentCore
+    - AWS/Bedrock/KnowledgeBases
+    - AWS/Bedrock/KnowledgeBase
+  metric_name_candidates:
+    - Invocations
+    - InvocationLatency
+    - InvocationClientErrors
+    - InvocationServerErrors
+    - InvocationThrottles
+    - InputTokenCount
+    - OutputTokenCount
+    - CacheReadInputTokenCount
+    - CacheWriteInputTokenCount
+    - CacheReadTokenCount
+    - CacheWriteTokenCount
+    - TimeToFirstToken
+    - InvocationTimeToFirstByte
+    - ModelInvocationTotalTime
+    - ModelLatency
+    - RetrievalLatency
+    - NumberOfDataSourcesQueried
+    - KnowledgeBaseInvocations
+    - ConcurrentInvocations
+    - InvocationQuotaUtilization
+  max_query_window_hours: 24
+  max_metric_queries_per_run: 120
+  max_datapoints_per_run: 20000
+  get_metric_data_batch_size: 100
+  period_seconds: 300
+  statistics:
+    - Sum
+    - Average
+    - SampleCount
+    - Maximum
+  extended_statistics:
+    - p50
+    - p95
+    - p99
+  incremental: true
+  high_latency_p95_ms_threshold: 5000.0
+  high_error_rate_threshold: 0.05
+  high_throttle_rate_threshold: 0.02
+  bottleneck_share_threshold: 0.35
+
 api:
   host: 127.0.0.1
   port: 8080
