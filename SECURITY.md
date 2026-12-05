@@ -26,6 +26,8 @@ The application is designed to use the build host's AWS credential chain, includ
 - Temporary STS credentials are refreshed before expiry; static keys are never stored in config.
 - Bedrock FinOps APIs are allowlisted in `finops/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-finops-readonly.json` before attaching roles.
 - Pricing rows without AWS Price List evidence are marked `MISSING`; the platform never invents token rates.
+- Latency / CloudWatch APIs are allowlisted in `latency/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-latency-readonly.json` before attaching roles. Optional X-Ray span APIs remain disabled unless `latency.xray_spans_enabled` is true.
+- CloudWatch collection uses bounded windows and query/datapoint budgets to limit GetMetricData cost.
 
 ## Write Safety
 

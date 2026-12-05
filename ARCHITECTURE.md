@@ -52,7 +52,17 @@ Designed to surface retrieval quality indicators, chunking trade-offs, grounding
 
 ### Latency Analysis
 
-Designed to compare end-to-end latency, model latency, retrieval latency, and request queueing behavior.
+Implemented in the `latency` package:
+
+- CloudWatch `ListMetrics` discovery for AWS/Bedrock, AgentCore, and Knowledge Base namespaces (candidates only; presence is never assumed)
+- Collects invocation counts, input/output/cache tokens, invocation latency, TTFT, throttles, client/server errors, and quota utilization when published
+- Window-scoped P50/P95/P99 via CloudWatch ExtendedStatistics — never averages series percentiles into a fake global percentile
+- Throughput, error-rate, throttle-rate, and output tokens/sec (when compatible telemetry exists)
+- Correlations vs prompt size, output size, model choice, time windows, and throttling
+- Optional X-Ray span classification into model / retrieval / tool / orchestration / application latency
+- Bounded query windows, incremental watermarks, and GetMetricData query/datapoint budgets
+- Model- and application-level bottleneck findings with supporting evidence
+- CLI: `analyze-latency`, `generate-latency-policy`; API: `GET /latency/latest`
 
 ## Data Boundaries
 
@@ -94,8 +104,9 @@ Read-oriented integrations:
 - Amazon Bedrock / Bedrock Agent / AgentCore control-plane inventory
 - OpenSearch Serverless and S3 Vectors metadata for RAG stores
 - Associated S3 bucket/prefix references from Knowledge Base data sources
-- Amazon CloudWatch metrics and dashboards (lens collectors; future)
-- AWS Cost Explorer reporting (FinOps collector; future)
+- Amazon CloudWatch metrics (latency collector; ListMetrics / GetMetricData)
+- Optional AWS X-Ray traces for span latency classification
+- AWS Cost Explorer / Pricing / Athena CUR (FinOps collector)
 - AWS CloudTrail audit events (future)
 - AWS STS role assumption
 
@@ -111,4 +122,4 @@ Inventory discovery validates and uses these installed botocore services/operati
 - `s3vectors`: `ListVectorBuckets`
 - `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
 
-Lens collectors (`collectors/*`) remain stubs for FinOps / AgentOps / prompt / RAG / latency analytics and must not perform writes or LLM invocations by default.
+Lens collectors for AgentOps / prompt / RAG remain stubs. Bedrock FinOps and latency analysis collectors are implemented and must not perform writes or LLM invocations by default.

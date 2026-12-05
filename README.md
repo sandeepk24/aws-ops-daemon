@@ -8,7 +8,7 @@
 - RAG optimization
 - Latency analysis
 
-The repository intentionally ships with collector interfaces and stubs only. It does not perform AWS data collection or LLM invocation out of the box.
+Inventory discovery, Bedrock FinOps, and latency analysis collectors are implemented (read-only). AgentOps / prompt / RAG lenses remain stubs. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -45,7 +45,10 @@ Detailed architecture and security notes live in `ARCHITECTURE.md` and `SECURITY
 6. Generate FinOps IAM policy and run Bedrock cost analytics:
    `aws-ops-daemon generate-finops-policy --config config.yaml`
    `aws-ops-daemon analyze-finops --config config.yaml`
-7. Start the API:
+7. Generate latency IAM policy and run CloudWatch performance analytics:
+   `aws-ops-daemon generate-latency-policy --config config.yaml`
+   `aws-ops-daemon analyze-latency --config config.yaml`
+8. Start the API:
    `aws-ops-daemon serve --config config.yaml`
 
 For the frontend:
@@ -73,4 +76,5 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - AWS auth is expected to come from the host credential chain plus optional STS `AssumeRole`.
 - Inventory discovery is read-only and gated by `app.read_only`.
 - Bedrock FinOps uses Cost Explorer / optional CUR Athena / AWS Pricing only; estimated costs are withheld when verified rates are missing.
-- Other lens collectors remain stubs.
+- Latency analysis discovers CloudWatch metrics/dimensions before collecting; global percentiles are never fabricated by averaging series percentiles.
+- AgentOps / prompt / RAG lens collectors remain stubs.
