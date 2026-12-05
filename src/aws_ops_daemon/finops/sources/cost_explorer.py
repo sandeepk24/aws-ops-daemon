@@ -22,6 +22,10 @@ from aws_ops_daemon.finops.attribution import categorize_usage
 LOGGER = logging.getLogger("aws_ops_daemon.finops.ce")
 
 
+class CostExplorerBudgetExceeded(RuntimeError):
+    """Raised when GetCostAndUsage would exceed the configured request budget."""
+
+
 class CostExplorerSource:
     """Collect daily/monthly Bedrock costs from Cost Explorer."""
 
@@ -34,6 +38,7 @@ class CostExplorerSource:
         self._settings = settings
         self._session_factory = session_factory
         self._management_target = management_target
+        self._ce_requests = 0
 
     def collect(
         self,
@@ -44,6 +49,7 @@ class CostExplorerSource:
         if not self._settings.cost_explorer_enabled:
             return []
         assert_finops_operation_allowed("ce", "GetCostAndUsage")
+        self._ce_requests = 0
         # Cost Explorer is a global endpoint commonly accessed via us-east-1.
         session = self._session_factory.create_target_session(
             SessionTarget(account=self._management_target.account, region="us-east-1")
@@ -57,6 +63,14 @@ class CostExplorerSource:
         # Derive weekly rollups from daily actuals without a second CE call.
         items.extend(_weekly_from_daily(items))
         return items
+
+    def _consume_ce_request(self) -> None:
+        limit = self._settings.max_cost_explorer_requests_per_run
+        if self._ce_requests >= limit:
+            raise CostExplorerBudgetExceeded(
+                f"Cost Explorer request budget exhausted ({limit} max GetCostAndUsage calls)"
+            )
+        self._ce_requests += 1
 
     def forecast_monthly(self, *, start: date, end: date) -> dict[str, Any]:
         assert_finops_operation_allowed("ce", "GetCostForecast")
@@ -92,6 +106,7 @@ class CostExplorerSource:
                 }
                 if token:
                     kwargs["NextPageToken"] = token
+                self._consume_ce_request()
                 response = client.get_cost_and_usage(**kwargs)
                 items.extend(_parse_ce_results(response, period, CostEvidenceSource.COST_EXPLORER))
                 token = response.get("NextPageToken")
@@ -120,7 +135,10 @@ class CostExplorerSource:
                 if token:
                     kwargs["NextPageToken"] = token
                 try:
+                    self._consume_ce_request()
                     response = client.get_cost_and_usage(**kwargs)
+                except CostExplorerBudgetExceeded:
+                    raise
                 except Exception as exc:
                     LOGGER.warning("CE tag group-by failed", extra={"tag": tag_key, "error": str(exc)})
                     break

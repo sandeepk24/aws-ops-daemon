@@ -22,6 +22,10 @@ from aws_ops_daemon.finops.models import (
 LOGGER = logging.getLogger("aws_ops_daemon.finops.cur")
 
 
+class AthenaQueryBudgetExceeded(RuntimeError):
+    """Raised when StartQueryExecution would exceed the configured Athena query budget."""
+
+
 class CurAthenaSource:
     """Query a configured CUR or CUR 2.0 Athena table for Bedrock-related costs."""
 
@@ -35,6 +39,7 @@ class CurAthenaSource:
         self._cur = settings.cur_athena
         self._session_factory = session_factory
         self._target = target
+        self._queries_started = 0
 
     def collect(self, *, start: date, end: date) -> list[CostLineItem]:
         if not self._cur.enabled:
@@ -42,10 +47,15 @@ class CurAthenaSource:
         assert_finops_operation_allowed("athena", "StartQueryExecution")
         assert_finops_operation_allowed("athena", "GetQueryExecution")
         assert_finops_operation_allowed("athena", "GetQueryResults")
+        if self._queries_started >= self._cur.max_queries_per_run:
+            raise AthenaQueryBudgetExceeded(
+                f"Athena query budget exhausted ({self._cur.max_queries_per_run} max StartQueryExecution)"
+            )
 
         session = self._session_factory.create_target_session(self._target)
         client = session.client("athena", region_name=self._target.region)
         sql = self._build_sql(start, end)
+        self._queries_started += 1
         execution_id = client.start_query_execution(
             QueryString=sql,
             QueryExecutionContext={

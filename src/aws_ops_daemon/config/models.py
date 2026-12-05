@@ -221,6 +221,8 @@ class FinOpsSettings(BaseModel):
     expensive_model_share_pct_threshold: float = Field(default=40.0, ge=0.0)
     forecast_months: int = Field(default=1, ge=1, le=12)
     max_cost_explorer_requests_per_run: int = Field(default=40, ge=1, le=500)
+    # Refuse to treat Price List rows older than this as fresh for estimates.
+    pricing_max_age_hours: int = Field(default=24 * 7, ge=1, le=24 * 90)
     cur_athena: CurAthenaSettings = Field(default_factory=CurAthenaSettings)
 
 
@@ -505,6 +507,8 @@ class OpsSettings(BaseModel):
     weekly_optimization_weekday_utc: int = Field(default=0, ge=0, le=6)
     fail_open_on_partial: bool = True
     require_host_iam_credentials: bool = True
+    # Cross-account isolation: warn/fail when AssumeRole targets omit ExternalId.
+    require_external_id_on_assume_role: bool = False
 
 
 class RecommendationEngineSettings(BaseModel):

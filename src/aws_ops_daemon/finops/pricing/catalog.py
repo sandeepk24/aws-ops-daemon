@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -63,6 +63,45 @@ class PricingCatalog(BaseModel):
             availability=PriceAvailability.MISSING,
             raw_attributes={"reason": reason},
         )
+
+
+def catalog_is_fresh(catalog: PricingCatalog, *, max_age_hours: int, now: datetime | None = None) -> bool:
+    """Return True when the catalog was fetched within the configured freshness window."""
+    stamp = now or datetime.now(UTC)
+    created = catalog.created_at if catalog.created_at.tzinfo else catalog.created_at.replace(tzinfo=UTC)
+    return stamp - created <= timedelta(hours=max_age_hours)
+
+
+def mark_stale_rates_missing(catalog: PricingCatalog, *, max_age_hours: int) -> PricingCatalog:
+    """If catalog is stale, downgrade verified rates to MISSING rather than inventing freshness."""
+    if catalog_is_fresh(catalog, max_age_hours=max_age_hours):
+        return catalog
+    stale_rates: list[ModelPriceRate] = []
+    for rate in catalog.rates:
+        if rate.availability == PriceAvailability.VERIFIED:
+            attrs = dict(rate.raw_attributes)
+            attrs["stale_reason"] = f"pricing catalog older than {max_age_hours}h"
+            stale_rates.append(
+                rate.model_copy(
+                    update={
+                        "availability": PriceAvailability.MISSING,
+                        "rate_usd": None,
+                        "raw_attributes": attrs,
+                    }
+                )
+            )
+        else:
+            stale_rates.append(rate)
+    return catalog.model_copy(
+        update={
+            "rates": stale_rates,
+            "state": MissingDataState.MISSING,
+            "notes": (
+                (catalog.notes or "")
+                + f" Pricing catalog stale (> {max_age_hours}h); verified rates marked MISSING."
+            ).strip(),
+        }
+    )
 
 
 def merge_catalog_rates(catalog_version: str, rates: Iterable[ModelPriceRate]) -> PricingCatalog:

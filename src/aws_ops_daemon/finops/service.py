@@ -89,7 +89,12 @@ class BedrockFinOpsService:
 
         pricing_client = AwsPricingCatalogClient(self._config.finops, self._session_factory, management)
         try:
-            catalog = pricing_client.fetch_catalog()
+            from aws_ops_daemon.finops.pricing.catalog import mark_stale_rates_missing
+
+            catalog = mark_stale_rates_missing(
+                pricing_client.fetch_catalog(),
+                max_age_hours=self._config.finops.pricing_max_age_hours,
+            )
         except Exception as exc:
             errors.append(f"pricing:{type(exc).__name__}:{exc}")
             LOGGER.exception("Pricing catalog fetch failed")
