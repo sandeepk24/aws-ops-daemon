@@ -59,9 +59,36 @@ class RagOptimizationRecommendationRule(RecommendationRule):
                     title="Detailed RAG recommendations available in snapshot",
                     summary=(
                         f"{int(rec_count)} snapshot recommendation(s) cover chunking, Top-K, "
-                        "hybrid search, reranking, and context budgeting with migration/validation steps."
+                        "hybrid search, reranking, context budgeting, parsing, and embedding "
+                        "model choices with projected savings, risks, and validation steps."
                     ),
                     severity=RecommendationSeverity.LOW,
+                )
+            )
+        context_tokens = result.metrics.get("avg_retrieved_context_tokens", 0.0)
+        if context_tokens >= 4000:
+            recommendations.append(
+                Recommendation(
+                    lens=self.lens,
+                    title="Large retrieved RAG context contributing to inference tokens",
+                    summary=(
+                        f"avg_retrieved_context_tokens={context_tokens:.0f}. "
+                        "Review Top-K, chunking, and context budgets before attributing generation spend."
+                    ),
+                    severity=RecommendationSeverity.MEDIUM,
+                )
+            )
+        drivers = result.metrics.get("spend_driver_findings", 0.0)
+        if drivers > 0:
+            recommendations.append(
+                Recommendation(
+                    lens=self.lens,
+                    title="Bedrock spend drivers identified for Knowledge Bases",
+                    summary=(
+                        f"{int(drivers)} spend-driver finding(s) rank large retrieved contexts, "
+                        "ingestion churn, embeddings, or generation as cost contributors."
+                    ),
+                    severity=RecommendationSeverity.MEDIUM,
                 )
             )
         if not recommendations:
