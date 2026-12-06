@@ -101,9 +101,40 @@ def build_finding(
     if affected is None:
         affected = "unattributed-resource"
 
+    application = context.labels.get(rule.application_label_key) or context.labels.get(
+        "top_application"
+    )
+    model = context.labels.get(rule.model_label_key) or context.labels.get("top_model")
+
     account = context.account_id
     if rule.account_metric and rule.account_metric in context.labels:
         account = context.labels[rule.account_metric]
+
+    code_changes = list(rule.code_or_config_changes)
+    if not code_changes:
+        # Fall back to remediation steps that look like concrete config/code actions.
+        code_changes = [
+            step
+            for step in rule.remediation_steps
+            if any(
+                token in step.lower()
+                for token in (
+                    "config",
+                    "yaml",
+                    "json",
+                    "sdk",
+                    "api",
+                    "client",
+                    "template",
+                    "max_tokens",
+                    "numberofresults",
+                    "requestmetadata",
+                    "cache",
+                    "model_id",
+                    "inference",
+                )
+            )
+        ]
 
     return RecommendationFinding(
         finding_id=f"{ruleset.ruleset_id}:{ruleset.version}:{rule.id}",
@@ -114,6 +145,8 @@ def build_finding(
         account_id=account,
         environment=context.environment,
         affected_resource=affected,
+        affected_application=application,
+        affected_model=model,
         lens=rule.lens,
         observed_evidence=evidence,
         measurement_period=period or "unspecified-period",
@@ -128,16 +161,19 @@ def build_finding(
         confidence=rule.confidence,
         implementation_effort=rule.implementation_effort,
         operational_risk=rule.operational_risk,
+        latency_impact=rule.latency_impact,
         quality_risks=list(rule.quality_risks),
         security_risks=list(rule.security_risks),
         remediation_steps=list(rule.remediation_steps),
+        code_or_config_changes=code_changes,
         validation_plan=list(rule.validation_plan),
         rollback_plan=list(rule.rollback_plan),
         savings_groups=list(rule.savings_groups),
         notes=[
             "Projected savings are conservative ranges, not guarantees.",
             "Remediations are never applied automatically by this engine.",
-            "Finding includes measurable evidence, affected resource, period, and calculation method.",
+            "Finding includes measurable evidence, affected resource/application/model, "
+            "period, calculation method, and validation steps.",
         ],
     )
 

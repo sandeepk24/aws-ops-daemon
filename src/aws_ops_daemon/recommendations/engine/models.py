@@ -54,6 +54,8 @@ class RecommendationFinding(BaseModel):
     account_id: str | None = None
     environment: str | None = None
     affected_resource: str | None = None
+    affected_application: str | None = None
+    affected_model: str | None = None
     lens: str | None = None
     observed_evidence: dict[str, Any] = Field(default_factory=dict)
     measurement_period: str | None = None
@@ -69,9 +71,11 @@ class RecommendationFinding(BaseModel):
     confidence: ConfidenceLevel
     implementation_effort: ImplementationEffort
     operational_risk: OperationalRisk
+    latency_impact: str | None = None
     quality_risks: list[str] = Field(default_factory=list)
     security_risks: list[str] = Field(default_factory=list)
     remediation_steps: list[str] = Field(default_factory=list)
+    code_or_config_changes: list[str] = Field(default_factory=list)
     validation_plan: list[str] = Field(default_factory=list)
     rollback_plan: list[str] = Field(default_factory=list)
     savings_groups: list[str] = Field(default_factory=list)

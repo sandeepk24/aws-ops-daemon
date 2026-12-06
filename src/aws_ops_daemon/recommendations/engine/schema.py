@@ -59,6 +59,8 @@ class RecommendationRuleDefinition(BaseModel):
     when_any: list[MetricPredicate] = Field(default_factory=list)
     account_metric: str | None = None
     resource_metric_label: str | None = None
+    application_label_key: str = "top_application"
+    model_label_key: str = "top_model"
     measurement_period_key: str = "measurement_period"
     root_cause_hypothesis: str
     savings: SavingsEstimateSpec
@@ -66,9 +68,12 @@ class RecommendationRuleDefinition(BaseModel):
     confidence: ConfidenceLevel
     implementation_effort: ImplementationEffort
     operational_risk: OperationalRisk
+    latency_impact: str | None = None
     quality_risks: list[str] = Field(default_factory=list)
     security_risks: list[str] = Field(default_factory=list)
     remediation_steps: list[str] = Field(default_factory=list)
+    # Developer-ready code/config change hints (paths, API fields, SDK knobs).
+    code_or_config_changes: list[str] = Field(default_factory=list)
     validation_plan: list[str] = Field(default_factory=list)
     rollback_plan: list[str] = Field(default_factory=list)
     evidence_metrics: list[str] = Field(default_factory=list)

@@ -68,14 +68,22 @@ rules:
       - Aggressive truncation may remove task-critical instructions or grounding.
     security_risks:
       - Rewriting prompts can accidentally drop safety or policy clauses.
+    latency_impact: >
+      Lower input tokens usually reduce TTFT and end-to-end latency; validate on production-like load.
     remediation_steps:
       - Measure median and P95 input tokens per template and application.
       - Compress or modularize static system prompts; move rarely used instructions behind retrieval.
       - Cap conversation history and strip redundant tool/RAG payloads before model calls.
       - Re-evaluate quality on a held-out sample before broad rollout.
+    code_or_config_changes:
+      - "Update prompt templates: trim system blocks and history windows in the application orchestrator."
+      - "Bedrock Converse: reduce messages[] history length and toolConfig.tools schemas before invoke."
+      - "Pass stable requestMetadata.prompt_template_id / session_id via bedrock-telemetry SDK."
+      - "Optionally set maxTokens / stopSequences appropriate to the task."
     validation_plan:
       - Compare input-token distributions and task success rates pre/post change.
       - Confirm estimated spend deltas align with FinOps/invocation estimates (not guaranteed).
+      - Capture baseline and post-change spend in optimization outcomes tracking.
     rollback_plan:
       - Restore prior prompt templates and history windows from version control.
       - Feature-flag truncation so operators can disable it without redeploying collectors.
@@ -112,12 +120,19 @@ rules:
     quality_risks:
       - Lower max_tokens may truncate structured answers if schemas are not enforced.
     security_risks: []
+    latency_impact: >
+      Lower max_tokens usually reduces generation time; validate truncated responses do not force retries.
     remediation_steps:
       - Set explicit max_tokens / stop sequences aligned to response schemas.
       - Prefer structured outputs or constrained decoding where supported.
       - Instruct models to answer concisely for non-generative tasks.
+    code_or_config_changes:
+      - "Set inferenceConfig.maxTokens (Converse) or max_tokens in application model clients."
+      - "Add stopSequences / response schema constraints for structured tasks."
+      - "Version prompt_template_id when tightening output instructions."
     validation_plan:
       - Track output-token P95 and schema-validation failure rates after changes.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Revert max_tokens and prompt wording to the previous release.
     evidence_metrics:
@@ -154,12 +169,19 @@ rules:
       - Incorrect prefix boundaries can change model behavior across templates.
     security_risks:
       - Shared cached prefixes must not leak tenant-specific or sensitive content.
+    latency_impact: >
+      Cacheable stable prefixes typically improve TTFT; verify after enabling provider caching.
     remediation_steps:
       - Factor stable system/tool instructions into a single cacheable prefix.
       - Enable provider prompt caching where available for stable prefixes.
       - Deduplicate identical requests at the application layer when safe.
+    code_or_config_changes:
+      - "Extract shared system/tool blocks into a stable prefix module reused across templates."
+      - "Enable Bedrock prompt caching for eligible models; keep prefix byte-identical."
+      - "Add request-level dedupe keyed by prompt fingerprint where side-effect free."
     validation_plan:
       - Confirm duplicate/prefix findings decline and cache-read tokens rise where supported.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Disable caching feature flag and restore prior prompt assembly.
     evidence_metrics:
@@ -194,12 +216,19 @@ rules:
     quality_risks: []
     security_risks:
       - Cache keys must isolate tenants and environments to avoid cross-tenant leakage.
+    latency_impact: >
+      Higher cache hit rates typically reduce TTFT for long static prefixes; measure before claiming.
     remediation_steps:
       - Stabilize prefix ordering and content so cache keys remain consistent.
       - Prefer models/APIs that expose cache read/write token metrics.
       - Measure cache hit rate after enabling caching; do not assume savings.
+    code_or_config_changes:
+      - "Mark stable system/tool prefixes as cacheable in Bedrock Converse/Invoke payloads where supported."
+      - "Keep requestMetadata and static prefix bytes identical across retries for the same template."
+      - "Instrument cache_read_tokens / cache_write_tokens via invocation logging + prompt analytics."
     validation_plan:
       - Track cache_read_tokens / cache_write_tokens and hit rate over a measurement window.
+      - Record baseline vs post-change spend in optimization outcomes tracking.
     rollback_plan:
       - Turn off caching via application config without changing collector posture.
     evidence_metrics:
@@ -236,12 +265,19 @@ rules:
       - Cheaper models may degrade reasoning, grounding, or tool-use accuracy.
     security_risks:
       - Model swaps can change refusal/safety behavior; re-validate guardrails.
+    latency_impact: >
+      Smaller models often reduce latency; confirm SLOs and quality before broad routing changes.
     remediation_steps:
       - Route simple classification/summarization to lower-cost models via policy.
       - Keep premium models for complex or high-risk paths behind explicit routing.
       - Run offline quality evaluations before production substitution.
+    code_or_config_changes:
+      - "Update application model router / inference profile selection (modelId or inferenceProfileArn)."
+      - "Feature-flag premium vs standard routes; keep Bedrock Guardrails unchanged during pilots."
+      - "Emit requestMetadata.application and model labels for FinOps attribution."
     validation_plan:
       - Compare task metrics and FinOps estimated spend by model after routing changes.
+      - Capture before/after spend windows in optimization outcomes tracking.
     rollback_plan:
       - Restore prior model routing configuration immediately via feature flag.
     evidence_metrics:
@@ -276,12 +312,19 @@ rules:
     quality_risks:
       - Lower iteration caps may stop agents before completing multi-step tasks.
     security_risks: []
+    latency_impact: >
+      Fewer hops usually reduce end-to-end latency; watch for early-stop failures that retry at the edge.
     remediation_steps:
       - Cap max model invocations and planner hops per session.
       - Prefer deterministic workflows for well-known task graphs.
       - Compress agent state between hops to reduce prompt growth.
+    code_or_config_changes:
+      - "Set maxIterations / maxModelInvocations on AgentCore or orchestrator config."
+      - "Replace open-ended planner loops with typed workflow graphs for known tasks."
+      - "Emit agent_id and hop counts via bedrock-telemetry spans for AgentOps attribution."
     validation_plan:
       - Monitor completion rate, iteration histograms, and estimated spend per success.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Raise or remove caps via config and redeploy agent runtime settings only.
     evidence_metrics:
@@ -316,12 +359,19 @@ rules:
     quality_risks:
       - Over-aggressive tool memoization may serve stale results for mutable backends.
     security_risks: []
+    latency_impact: >
+      Memoizing identical tool calls usually reduces tool latency spikes; validate TTL freshness.
     remediation_steps:
       - Memoize idempotent tool results within a session TTL.
       - Narrow tool schemas and discourage speculative re-queries in prompts.
       - Surface repeated-tool findings to agent owners with evidence spans.
+    code_or_config_changes:
+      - "Add session-scoped tool result cache keyed by tool name + normalized args."
+      - "Tighten toolConfig.tools JSON schemas; remove speculative re-query instructions."
+      - "Log tool_call spans with args hash for AgentOps repeated-call detection."
     validation_plan:
       - Confirm repeated_tool_call_findings decline without raising task failure rates.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Disable memoization TTL and restore prior tool-policy config.
     evidence_metrics:
@@ -356,12 +406,19 @@ rules:
       - Reducing top-k or chunk size may omit necessary grounding passages.
     security_risks:
       - Broader retrieval can increase risk of exposing sensitive corpus content in prompts.
+    latency_impact: >
+      Smaller retrieved contexts usually reduce TTFT; validate groundedness before tightening further.
     remediation_steps:
       - Lower top-k / max context tokens and improve ranking/filters.
       - Prefer smaller chunks with reranking over raw large passages.
       - Measure answer groundedness after context reductions.
+    code_or_config_changes:
+      - "Lower Retrieve numberOfResults / vectorSearchConfiguration.numberOfResults."
+      - "Cap max context tokens before Converse; prefer rerank over raw large chunks."
+      - "Version knowledgeBaseId retrieval config and emit KB id in requestMetadata."
     validation_plan:
       - Track avg_retrieved_context_tokens and evaluation metrics (when enabled) over the window.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Restore prior retrieval configuration (top-k, filters, chunking) from versioned config.
     evidence_metrics:
@@ -396,12 +453,19 @@ rules:
     quality_risks:
       - Fewer retries may surface more user-visible failures for flaky dependencies.
     security_risks: []
+    latency_impact: >
+      Disciplined backoff can increase tail latency on flaky paths while cutting wasted retries.
     remediation_steps:
       - Classify non-retryable errors and stop retrying them.
       - Apply exponential backoff with jitter and global retry budgets.
       - Prefer idempotent tool design so safe retries do not duplicate side effects.
+    code_or_config_changes:
+      - "Configure botocore/SDK retry modes with max_attempts and non-retryable error maps."
+      - "Add application-level retry budget per session; skip retries on ValidationException."
+      - "Keep bedrock-telemetry fail-open so retry wrappers do not alter caller responses."
     validation_plan:
       - Compare retry counts, failure rates, and estimated_retry_spend_usd before/after.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Restore prior retry policy settings via configuration.
     evidence_metrics:
@@ -435,12 +499,19 @@ rules:
     quality_risks:
       - Slower refresh cadences may serve stale documents for time-sensitive corpora.
     security_risks: []
+    latency_impact: >
+      Fewer ingestion jobs do not change online Retrieve latency; validate freshness SLAs separately.
     remediation_steps:
       - Ingest only changed documents; avoid full-corpus rebuilds by default.
       - Schedule batch ingestion windows and throttle concurrent jobs.
       - Separate hot vs cold corpora with different refresh SLAs.
+    code_or_config_changes:
+      - "Configure incremental data-source sync; avoid StartIngestionJob full rebuilds by default."
+      - "Throttle concurrent ingestion jobs in ops schedules (ops.budgets / pipeline config)."
+      - "Split hot/cold corpora into separate Knowledge Bases with distinct refresh cadences."
     validation_plan:
       - Track ingestion job counts, documents_modified, and embedding cost estimates.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Re-enable prior ingestion schedule and job configuration.
     evidence_metrics:
@@ -477,12 +548,19 @@ rules:
       - Aggressive pruning may remove embeddings still needed for rare queries.
     security_risks:
       - Deletion workflows must respect retention and legal hold requirements.
+    latency_impact: >
+      Right-sizing indexes can improve or worsen query latency; validate QPS and recall after changes.
     remediation_steps:
       - Expire unused collections and soft-deleted vectors on a documented TTL.
       - Deduplicate near-identical embeddings where safe.
       - Right-size index capacity to observed query QPS and working set.
+    code_or_config_changes:
+      - "Document TTL / soft-delete policies for unused OpenSearch Serverless collections."
+      - "Plan capacity from observed QPS; do not auto-delete AWS resources from this platform."
+      - "Validate dependency graph edges (confirmed) before any manual prune outside the daemon."
     validation_plan:
       - Measure vector_storage_gb and query recall/latency after pruning windows.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Restore snapshots/backups of vector collections before destructive pruning.
     evidence_metrics:
@@ -518,12 +596,19 @@ rules:
       - Lifecycle transitions can slow cold-path restores for rarely accessed datasets.
     security_risks:
       - Ensure deletion does not remove audit or compliance-required artifacts.
+    latency_impact: >
+      Lifecycle transitions do not affect Bedrock invoke latency; cold restores may take longer.
     remediation_steps:
       - Apply lifecycle rules for incomplete multipart, noncurrent versions, and stale prefixes.
       - Review ETag-inconclusive duplicate candidates manually before deletion.
       - Move cold artifacts to cheaper storage classes where access patterns allow.
+    code_or_config_changes:
+      - "Author S3 lifecycle JSON for incomplete multipart / noncurrent versions on AI artifact prefixes."
+      - "Prefer Storage Lens / S3 Inventory evidence; never classify unused from LastModified alone."
+      - "Do not auto-apply deletes from aws-ops-daemon; operators apply lifecycle outside the collector."
     validation_plan:
       - Confirm reclaimable_storage_gb declines and no required datasets are missing.
+      - Capture baseline/post spend in optimization outcomes tracking.
     rollback_plan:
       - Suspend lifecycle rules and restore from versioning/backups if needed.
     evidence_metrics:
