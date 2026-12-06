@@ -28,9 +28,13 @@ def estimate_invocation_cost(
 
     If any required rate is missing from the AWS Pricing catalog, the estimate is
     marked MISSING and ``estimated_usd`` remains None. Rates are never invented.
+    Component costs (input/output/cache) are returned when rates verify.
     """
     missing: list[str] = []
-    total = 0.0
+    input_cost = 0.0
+    output_cost = 0.0
+    cache_read_cost = 0.0
+    cache_write_cost = 0.0
 
     input_rate = catalog.find_rate(
         region=region,
@@ -48,26 +52,26 @@ def estimate_invocation_cost(
     if input_rate is None or input_rate.availability != PriceAvailability.VERIFIED or input_rate.rate_usd is None:
         missing.append("input_token_rate")
     else:
-        total += (input_tokens / 1000.0) * input_rate.rate_usd
+        input_cost = (input_tokens / 1000.0) * input_rate.rate_usd
 
     if output_rate is None or output_rate.availability != PriceAvailability.VERIFIED or output_rate.rate_usd is None:
         missing.append("output_token_rate")
     else:
-        total += (output_tokens / 1000.0) * output_rate.rate_usd
+        output_cost = (output_tokens / 1000.0) * output_rate.rate_usd
 
     if cache_read_tokens:
         cache_read = input_rate.cache_read_rate_usd if input_rate else None
         if cache_read is None:
             missing.append("cache_read_rate")
         else:
-            total += (cache_read_tokens / 1000.0) * cache_read
+            cache_read_cost = (cache_read_tokens / 1000.0) * cache_read
 
     if cache_write_tokens:
         cache_write = input_rate.cache_write_rate_usd if input_rate else None
         if cache_write is None:
             missing.append("cache_write_rate")
         else:
-            total += (cache_write_tokens / 1000.0) * cache_write
+            cache_write_cost = (cache_write_tokens / 1000.0) * cache_write
 
     # Context threshold surcharge only when both threshold and rate are verified.
     if (
@@ -77,7 +81,10 @@ def estimate_invocation_cost(
         and input_tokens > input_rate.context_threshold_tokens
     ):
         overflow = input_tokens - input_rate.context_threshold_tokens
-        total += (overflow / 1000.0) * input_rate.context_rate_usd
+        input_cost += (overflow / 1000.0) * input_rate.context_rate_usd
+
+    total = input_cost + output_cost + cache_read_cost + cache_write_cost
+    catalog_version = catalog.catalog_version
 
     if missing:
         return InvocationCostEstimate(
@@ -89,6 +96,12 @@ def estimate_invocation_cost(
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
             estimated_usd=None,
+            input_cost_usd=None,
+            output_cost_usd=None,
+            cache_read_cost_usd=None,
+            cache_write_cost_usd=None,
+            inference_tier=inference_tier or (input_rate.inference_tier if input_rate else None),
+            pricing_catalog_version=catalog_version,
             basis=CostBasis.ESTIMATED,
             price_availability=PriceAvailability.MISSING,
             missing_rate_fields=missing,
@@ -105,6 +118,12 @@ def estimate_invocation_cost(
         cache_read_tokens=cache_read_tokens,
         cache_write_tokens=cache_write_tokens,
         estimated_usd=total,
+        input_cost_usd=input_cost,
+        output_cost_usd=output_cost,
+        cache_read_cost_usd=cache_read_cost if cache_read_tokens else 0.0,
+        cache_write_cost_usd=cache_write_cost if cache_write_tokens else 0.0,
+        inference_tier=inference_tier or (input_rate.inference_tier if input_rate else None),
+        pricing_catalog_version=catalog_version,
         basis=CostBasis.ESTIMATED,
         price_availability=PriceAvailability.VERIFIED,
         missing_rate_fields=[],
