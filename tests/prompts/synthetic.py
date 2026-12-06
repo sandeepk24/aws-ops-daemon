@@ -20,6 +20,8 @@ def converse_event(
     latency_ms: int = 200,
     cache_read: int = 0,
     cache_write: int = 0,
+    session_id: str | None = None,
+    prompt_template_id: str | None = None,
 ) -> dict[str, Any]:
     messages = list(history or [])
     messages.append({"role": "user", "content": [{"text": user_text}]})
@@ -29,6 +31,11 @@ def converse_event(
     }
     if tools is not None:
         body["toolConfig"] = {"tools": tools}
+    metadata: dict[str, str] = {"Application": application}
+    if session_id:
+        metadata["session_id"] = session_id
+    if prompt_template_id:
+        metadata["prompt_template_id"] = prompt_template_id
     return {
         "schemaType": "ModelInvocationLog",
         "schemaVersion": "1.0",
@@ -39,7 +46,7 @@ def converse_event(
         "operation": "Converse",
         "modelId": model_id,
         "identity": {"arn": principal_arn},
-        "requestMetadata": {"Application": application},
+        "requestMetadata": metadata,
         "input": {"inputTokenCount": input_tokens, "inputBodyJson": body},
         "output": {
             "outputTokenCount": output_tokens,

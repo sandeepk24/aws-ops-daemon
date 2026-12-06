@@ -109,6 +109,8 @@ def test_analytics_findings_from_synthetic_records() -> None:
     records = _records(settings)
     result = analyze_invocation_records(records, settings)
     assert len(result["expensive_prompts"]) >= 1
+    assert len(result["expensive_users"]) >= 1
+    assert len(result["expensive_applications"]) >= 1
     assert any(s.subject_kind == "principal_fingerprint" for s in result["top_spenders"])
     assert any(
         s.identity_inference.startswith("shared_role_only")
@@ -119,6 +121,8 @@ def test_analytics_findings_from_synthetic_records() -> None:
     assert any(d.fingerprint_kind == "prefix" for d in result["duplicates"])
     assert any(b.bloat_type == "tools" for b in result["context_bloat"])
     assert any(b.bloat_type == "output" for b in result["context_bloat"])
+    assert result["optimization_recommendations"]
+    assert result["correlations"]
     coverage = result["coverage"]
     assert coverage.records_parsed == 4
     assert coverage.unattributed_estimated_cost_records >= 1
@@ -134,6 +138,10 @@ def test_service_with_synthetic_records_and_sql(tmp_path: Path, monkeypatch) -> 
     assert snapshot.state == MissingDataState.AVAILABLE
     assert all(r.principal_arn is None for r in snapshot.records)
     assert all(r.raw_content_persisted is False for r in snapshot.records)
+    assert snapshot.expensive_users
+    assert snapshot.expensive_applications
+    assert snapshot.optimization_recommendations
+    assert snapshot.labels.get("identity_policy") == "no_shared_role_user_inference"
 
     PromptAnalyticsRepository(config.storage.sqlite_path)
     # Ensure allowlisted SQL executes against the persisted redacted table.

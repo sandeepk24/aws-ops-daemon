@@ -51,6 +51,9 @@ def test_parse_converse_and_invoke_adapters() -> None:
     assert converse.redacted_preview is None
     assert converse.application == "checkout"
     assert converse.prompt_fingerprint
+    assert converse.input_token_basis.value == "measured"
+    assert converse.context_components is not None
+    assert converse.context_components.measured_input_tokens == 100
 
     anthropic = parse_invocation_log_event(
         invoke_model_anthropic_event(),
