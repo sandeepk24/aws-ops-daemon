@@ -24,6 +24,7 @@ from aws_ops_daemon.storage_opt.association import (
 )
 from aws_ops_daemon.storage_opt.dependencies import validate_storage_dependencies
 from aws_ops_daemon.storage_opt.duplicates import detect_duplicate_groups
+from aws_ops_daemon.storage_opt.kb_attribution import attribute_storage_to_knowledge_bases
 from aws_ops_daemon.storage_opt.models import (
     AiS3Resource,
     OverlapFinding,
@@ -242,6 +243,11 @@ class StorageOptimizationService:
             inventory_resources=inventory_resources,
             edges=edges,
         )
+        kb_storage = attribute_storage_to_knowledge_bases(
+            s3_resources=all_s3,
+            bucket_analyses=all_bucket_analyses,
+            vector_backends=all_vectors,
+        )
         recommendations = generate_storage_recommendations(
             bucket_analyses=all_bucket_analyses,
             duplicate_groups=duplicates,
@@ -268,24 +274,44 @@ class StorageOptimizationService:
             source_document_downloads=0,
             notes=notes,
         )
+        total_bytes = sum(a.total_bytes or 0.0 for a in all_bucket_analyses)
+        vector_bytes = sum(v.storage_bytes or 0.0 for v in all_vectors)
+        # Duplicate reclaimable estimate: keep one object per group.
+        reclaimable_gb = 0.0
+        for group in duplicates:
+            if group.confidence.value not in {"checksum_match", "strong_metadata"}:
+                continue
+            if group.total_bytes is None or group.object_count < 2:
+                continue
+            reclaimable_gb += (group.total_bytes * (group.object_count - 1) / group.object_count) / (
+                1024.0**3
+            )
         metrics = {
             "ai_s3_resources": float(len(all_s3)),
             "buckets_analyzed": float(len(all_bucket_analyses)),
             "vector_backends": float(len(all_vectors)),
             "duplicate_groups": float(len(duplicates)),
             "overlap_findings": float(len(overlaps)),
+            "kb_storage_attribution_rows": float(len(kb_storage)),
             "recommendation_count": float(len(recommendations)),
             "incomplete_multipart_total": float(
                 sum(a.incomplete_multipart_uploads or 0 for a in all_bucket_analyses)
             ),
             "source_document_downloads": 0.0,
+            "total_storage_gb": total_bytes / (1024.0**3) if total_bytes else 0.0,
+            "vector_storage_gb": vector_bytes / (1024.0**3) if vector_bytes else 0.0,
+            "reclaimable_storage_gb": reclaimable_gb,
+            # USD withheld without verified storage Pricing/CUR rates.
+            "estimated_reclaimable_storage_spend_usd": 0.0,
+            "estimated_vector_storage_spend_usd": 0.0,
         }
         has_data = bool(all_s3 or all_vectors or all_bucket_analyses)
         state = snapshot_state(has_data, errors)
         summary = (
             f"Storage optimization snapshot with {len(all_s3)} AI S3 resources, "
             f"{len(all_bucket_analyses)} bucket analyses, {len(all_vectors)} vector backends, "
-            f"{len(duplicates)} duplicate groups, {len(recommendations)} recommendations. "
+            f"{len(duplicates)} duplicate groups, {len(overlaps)} KB overlaps, "
+            f"{len(kb_storage)} KB storage attributions, {len(recommendations)} recommendations. "
             "No AWS resources were modified; source documents were not downloaded."
         )
         if errors:
@@ -300,9 +326,15 @@ class StorageOptimizationService:
             duplicate_groups=duplicates,
             vector_backends=all_vectors,
             overlaps=overlaps,
+            kb_storage_attributions=kb_storage,
             recommendations=recommendations,
             coverage=coverage,
             metrics=metrics,
+            labels={
+                "analysis_mode": "bedrock_kb_associated_storage",
+                "mutations": "never",
+                "source_downloads": "never_by_default",
+            },
             summary=summary,
             errors=errors,
         )

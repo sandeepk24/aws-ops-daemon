@@ -257,9 +257,15 @@ def _consolidation_recs(
                 "S3 prefixes or vector backends."
             ),
             severity="medium",
+            confidence="medium",
             quality_risks=[
                 "Consolidation can change retrieval scope and permissions.",
                 "Shared vector indexes may intentionally isolate tenants via metadata filters.",
+            ],
+            implementation_steps=[
+                "Map owners for each overlapping Knowledge Base.",
+                "Plan metadata filters or prefix splits before merging.",
+                "Never delete shared prefixes without dependency validation.",
             ],
             migration_requirements=[
                 "Map owners for each overlapping Knowledge Base.",
