@@ -89,6 +89,7 @@ class PromptAnalyticsRepository:
                 {
                     "session_id": "TEXT",
                     "prompt_template_id": "TEXT",
+                    "knowledge_base_id": "TEXT",
                     "input_token_basis": "TEXT",
                     "output_token_basis": "TEXT",
                     "context_components_json": "TEXT",
@@ -112,6 +113,8 @@ class PromptAnalyticsRepository:
                     ON prompt_invocation_records(prompt_template_id);
                 CREATE INDEX IF NOT EXISTS idx_prompt_records_application
                     ON prompt_invocation_records(application);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_knowledge_base
+                    ON prompt_invocation_records(knowledge_base_id);
                 """
             )
 
@@ -170,6 +173,7 @@ class PromptAnalyticsRepository:
             """
             INSERT OR REPLACE INTO prompt_invocation_records (
                 record_id, snapshot_id, request_id, session_id, prompt_template_id,
+                knowledge_base_id,
                 model_id, operation, timestamp,
                 account_id, region, principal_fingerprint, principal_kind, application,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -183,7 +187,7 @@ class PromptAnalyticsRepository:
                 source_kind, source_location,
                 schema_adapter, content_policy, redacted_preview, raw_content_persisted
             ) VALUES (
-                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
             )
             """,
             (
@@ -192,6 +196,7 @@ class PromptAnalyticsRepository:
                 record.request_id,
                 record.session_id,
                 record.prompt_template_id,
+                record.knowledge_base_id,
                 record.model_id,
                 record.operation.value,
                 record.timestamp.isoformat(),

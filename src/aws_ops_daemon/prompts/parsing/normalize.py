@@ -33,6 +33,13 @@ _TEMPLATE_META_KEYS = (
     "template_id",
     "x-prompt-template-id",
 )
+_KB_META_KEYS = (
+    "knowledge_base_id",
+    "KnowledgeBaseId",
+    "knowledgeBaseId",
+    "kb_id",
+    "x-knowledge-base-id",
+)
 
 
 def parse_invocation_log_event(
@@ -124,6 +131,7 @@ def parse_invocation_log_event(
     )
     session_id = _metadata_first(request_metadata, _SESSION_META_KEYS)
     prompt_template_id = _metadata_first(request_metadata, _TEMPLATE_META_KEYS)
+    knowledge_base_id = _metadata_first(request_metadata, _KB_META_KEYS)
 
     latency_ms = first_int(
         raw.get("latency"),
@@ -189,6 +197,7 @@ def parse_invocation_log_event(
         request_id=request_id,
         session_id=session_id,
         prompt_template_id=prompt_template_id,
+        knowledge_base_id=knowledge_base_id,
         model_id=model_id,
         operation=operation,
         timestamp=timestamp,

@@ -92,6 +92,7 @@ class NormalizedInvocationRecord(BaseModel):
     request_id: str | None = None
     session_id: str | None = None
     prompt_template_id: str | None = None
+    knowledge_base_id: str | None = None
     model_id: str | None = None
     operation: InvocationOperation = InvocationOperation.UNKNOWN
     timestamp: datetime
