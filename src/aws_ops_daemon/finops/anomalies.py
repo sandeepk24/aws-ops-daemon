@@ -22,61 +22,78 @@ def detect_cost_anomalies(
     provisioned_utilization: dict[str, float] | None = None,
 ) -> list[CostAnomaly]:
     anomalies: list[CostAnomaly] = []
-    anomalies.extend(_growth_anomalies(line_items, settings))
+    anomalies.extend(_growth_anomalies(line_items, settings, period=AggregationPeriod.DAILY, window_size=7))
+    anomalies.extend(_growth_anomalies(line_items, settings, period=AggregationPeriod.WEEKLY, window_size=4))
+    anomalies.extend(_growth_anomalies(line_items, settings, period=AggregationPeriod.MONTHLY, window_size=3))
     anomalies.extend(_expensive_model_anomalies(line_items, settings))
     anomalies.extend(_idle_provisioned(provisioned_utilization or {}, settings))
     return anomalies
 
 
-def _growth_anomalies(items: list[CostLineItem], settings: FinOpsSettings) -> list[CostAnomaly]:
-    daily = [
+def _growth_anomalies(
+    items: list[CostLineItem],
+    settings: FinOpsSettings,
+    *,
+    period: AggregationPeriod,
+    window_size: int,
+) -> list[CostAnomaly]:
+    series = [
         item
         for item in items
-        if item.period == AggregationPeriod.DAILY and item.basis in {CostBasis.ACTUAL, CostBasis.ALLOCATED}
+        if item.period == period and item.basis in {CostBasis.ACTUAL, CostBasis.ALLOCATED}
     ]
-    by_day: dict = defaultdict(float)
-    for item in daily:
-        by_day[item.period_start] += item.amount_usd
-    if len(by_day) < 4:
+    by_bucket: dict = defaultdict(float)
+    for item in series:
+        by_bucket[item.period_start] += item.amount_usd
+    min_points = max(4, window_size)
+    if len(by_bucket) < min_points:
         return []
-    days = sorted(by_day)
+    buckets = sorted(by_bucket)
     anomalies: list[CostAnomaly] = []
-    window = days[-7:] if len(days) >= 7 else days
-    prior = days[-(len(window) * 2) : -len(window)] if len(days) >= len(window) * 2 else []
+    window = buckets[-window_size:] if len(buckets) >= window_size else buckets
+    prior = buckets[-(len(window) * 2) : -len(window)] if len(buckets) >= len(window) * 2 else []
     if not prior:
         return []
-    recent_avg = sum(by_day[d] for d in window) / len(window)
-    prior_avg = sum(by_day[d] for d in prior) / len(prior)
+    recent_avg = sum(by_bucket[d] for d in window) / len(window)
+    prior_avg = sum(by_bucket[d] for d in prior) / len(prior)
     if prior_avg <= 0:
         return []
     growth_pct = (recent_avg - prior_avg) / prior_avg * 100.0
+    period_label = period.value.lower()
     if growth_pct >= settings.anomaly_growth_pct_threshold:
         anomalies.append(
             CostAnomaly(
                 anomaly_id=str(uuid.uuid4()),
-                anomaly_type="cost_growth",
+                anomaly_type=f"cost_growth_{period_label}",
                 severity="HIGH" if growth_pct >= settings.anomaly_growth_pct_threshold * 2 else "MEDIUM",
                 message=(
-                    f"Bedrock spend grew {growth_pct:.1f}% versus the prior window "
+                    f"Bedrock {period_label} spend grew {growth_pct:.1f}% versus the prior window "
                     f"(threshold {settings.anomaly_growth_pct_threshold:.1f}%)."
                 ),
                 amount_usd=recent_avg - prior_avg,
-                metadata={"growth_pct": growth_pct, "recent_avg": recent_avg, "prior_avg": prior_avg},
+                metadata={
+                    "growth_pct": growth_pct,
+                    "recent_avg": recent_avg,
+                    "prior_avg": prior_avg,
+                    "period": period.value,
+                },
             )
         )
-    # Spike: single day > 2x median of recent window.
-    values = sorted(by_day[d] for d in window)
+    values = sorted(by_bucket[d] for d in window)
     median = values[len(values) // 2]
-    last_day = days[-1]
-    if median > 0 and by_day[last_day] >= median * 2:
+    last_bucket = buckets[-1]
+    if median > 0 and by_bucket[last_bucket] >= median * 2:
         anomalies.append(
             CostAnomaly(
                 anomaly_id=str(uuid.uuid4()),
-                anomaly_type="spend_spike",
+                anomaly_type=f"spend_spike_{period_label}",
                 severity="HIGH",
-                message=f"Spend spike on {last_day.isoformat()}: ${by_day[last_day]:.2f} vs median ${median:.2f}.",
-                amount_usd=by_day[last_day],
-                metadata={"day": last_day.isoformat(), "median": median},
+                message=(
+                    f"{period_label.title()} spend spike on {last_bucket.isoformat()}: "
+                    f"${by_bucket[last_bucket]:.2f} vs median ${median:.2f}."
+                ),
+                amount_usd=by_bucket[last_bucket],
+                metadata={"bucket": last_bucket.isoformat(), "median": median, "period": period.value},
             )
         )
     return anomalies

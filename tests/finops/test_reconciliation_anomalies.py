@@ -70,5 +70,5 @@ def test_growth_and_idle_anomalies() -> None:
         provisioned_utilization={"arn:aws:bedrock:us-east-1:111122223333:provisioned-model/x": 0.05},
     )
     types = {item.anomaly_type for item in anomalies}
-    assert "cost_growth" in types
+    assert "cost_growth_daily" in types
     assert "idle_provisioned_capacity" in types
