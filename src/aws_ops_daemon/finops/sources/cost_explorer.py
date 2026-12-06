@@ -18,6 +18,7 @@ from aws_ops_daemon.finops.models import (
     CostLineItem,
 )
 from aws_ops_daemon.finops.attribution import categorize_usage
+from aws_ops_daemon.finops.usage_classify import enrich_line_classification, model_from_usage_type
 
 LOGGER = logging.getLogger("aws_ops_daemon.finops.ce")
 
@@ -207,6 +208,15 @@ def _parse_ce_results(
             usage_type = dims.get("USAGE_TYPE")
             operation = dims.get("OPERATION")
             category = categorize_usage(usage_type=usage_type, operation=operation)
+            raw_model = dims.get("RESOURCE_ID") or model_from_usage_type(usage_type)
+            usage_mode, token_kind, model = enrich_line_classification(
+                usage_type=usage_type,
+                operation=operation,
+                category=category,
+                model=raw_model,
+            )
+            # CE does not expose inference profile as a first-class dimension.
+            inference_profile = dims.get("INFERENCE_PROFILE") or None
             line_id = _line_id(source, period, period_start, keys)
             items.append(
                 CostLineItem(
@@ -216,11 +226,13 @@ def _parse_ce_results(
                     period_end=period_end,
                     account_id=dims.get("LINKED_ACCOUNT"),
                     region=dims.get("REGION"),
-                    model=dims.get("RESOURCE_ID") or _model_from_usage_type(usage_type),
+                    model=model,
                     usage_type=usage_type,
                     operation=operation,
-                    inference_profile=dims.get("PLATFORM") if False else None,
+                    inference_profile=inference_profile,
                     category=category,
+                    usage_mode=usage_mode,
+                    token_kind=token_kind,
                     basis=CostBasis.ACTUAL,
                     evidence_source=source,
                     amount_usd=amount,
@@ -257,16 +269,6 @@ def _map_keys_to_dimensions(keys: list[str], definitions: list[dict[str, Any]]) 
         if key_name:
             mapped[str(key_name)] = keys[index]
     return mapped
-
-
-def _model_from_usage_type(usage_type: str | None) -> str | None:
-    if not usage_type:
-        return None
-    # Usage types often embed model-ish suffixes; keep raw when unsure.
-    parts = usage_type.split("-")
-    if len(parts) >= 3:
-        return "-".join(parts[2:])
-    return usage_type
 
 
 def _line_id(source: CostEvidenceSource, period: AggregationPeriod, start: date, keys: list[str]) -> str:

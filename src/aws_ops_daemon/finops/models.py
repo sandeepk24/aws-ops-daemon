@@ -47,6 +47,26 @@ class CostCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class UsageMode(StrEnum):
+    """Bedrock capacity / invocation mode inferred from usage types."""
+
+    ON_DEMAND = "on_demand"
+    BATCH = "batch"
+    PROVISIONED = "provisioned"
+    UNKNOWN = "unknown"
+
+
+class TokenKind(StrEnum):
+    """Token billing facet when identifiable from usage type / operation."""
+
+    INPUT = "input"
+    OUTPUT = "output"
+    CACHE_READ = "cache_read"
+    CACHE_WRITE = "cache_write"
+    OTHER = "other"
+    UNKNOWN = "unknown"
+
+
 class AggregationPeriod(StrEnum):
     DAILY = "DAILY"
     WEEKLY = "WEEKLY"
@@ -71,6 +91,8 @@ class CostLineItem(BaseModel):
     application: str | None = None
     cost_allocation_tags: dict[str, str] = Field(default_factory=dict)
     category: CostCategory = CostCategory.UNKNOWN
+    usage_mode: UsageMode = UsageMode.UNKNOWN
+    token_kind: TokenKind = TokenKind.UNKNOWN
     basis: CostBasis
     evidence_source: CostEvidenceSource
     amount_usd: float
@@ -124,6 +146,12 @@ class InvocationCostEstimate(BaseModel):
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     estimated_usd: float | None = None
+    input_cost_usd: float | None = None
+    output_cost_usd: float | None = None
+    cache_read_cost_usd: float | None = None
+    cache_write_cost_usd: float | None = None
+    inference_tier: str | None = None
+    pricing_catalog_version: str | None = None
     basis: CostBasis = CostBasis.ESTIMATED
     price_availability: PriceAvailability
     missing_rate_fields: list[str] = Field(default_factory=list)

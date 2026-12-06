@@ -18,6 +18,7 @@ from aws_ops_daemon.finops.models import (
     CostEvidenceSource,
     CostLineItem,
 )
+from aws_ops_daemon.finops.usage_classify import enrich_line_classification
 
 LOGGER = logging.getLogger("aws_ops_daemon.finops.cur")
 
@@ -166,8 +167,15 @@ def _row_to_line_item(row: dict[str, Any], source: CostEvidenceSource) -> CostLi
     operation = row.get("operation")
     amount = float(row.get("amount_usd") or 0.0)
     application = row.get("application")
+    category = categorize_usage(usage_type=usage_type, operation=operation)
+    usage_mode, token_kind, model = enrich_line_classification(
+        usage_type=usage_type,
+        operation=operation,
+        category=category,
+        model=row.get("model") or None,
+    )
     digest = hashlib.sha1(
-        f"{source}:{usage_date}:{row.get('account_id')}:{usage_type}:{operation}:{application}".encode()
+        f"{source}:{usage_date}:{row.get('account_id')}:{usage_type}:{operation}:{application}:{model}".encode()
     ).hexdigest()[:16]
     return CostLineItem(
         line_id=f"cur:{digest}",
@@ -176,12 +184,15 @@ def _row_to_line_item(row: dict[str, Any], source: CostEvidenceSource) -> CostLi
         period_end=usage_date,
         account_id=row.get("account_id"),
         region=row.get("region"),
+        model=model,
         usage_type=usage_type,
         operation=operation,
         inference_profile=row.get("inference_profile"),
         application=application,
         cost_allocation_tags={"Application": application} if application else {},
-        category=categorize_usage(usage_type=usage_type, operation=operation),
+        category=category,
+        usage_mode=usage_mode,
+        token_kind=token_kind,
         basis=CostBasis.ALLOCATED if application else CostBasis.ACTUAL,
         evidence_source=source,
         amount_usd=amount,
