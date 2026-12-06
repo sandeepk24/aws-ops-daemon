@@ -59,12 +59,23 @@ def _raw_savings_fraction(request: WhatIfScenarioRequest) -> tuple[float, float,
     assumptions: list[str] = []
     if request.scenario == WhatIfScenarioKind.MODEL_SUBSTITUTION:
         # Cost factor 0.6 => up to 40% reduction; use a haircut for low bound.
-        reduction = 1.0 - request.substitute_cost_factor
-        assumptions.append(
-            f"Substitute model cost factor={request.substitute_cost_factor} "
-            f"(raw reduction up to {reduction:.0%})."
-        )
+        # When metric_overrides include verified_rate_ratio (new/old), prefer that
+        # over the opaque substitute_cost_factor so simulations track Pricing API evidence.
+        rate_ratio = request.metric_overrides.get("verified_rate_ratio")
+        if rate_ratio is not None and 0.05 <= rate_ratio <= 1.0:
+            reduction = 1.0 - rate_ratio
+            assumptions.append(
+                f"Verified pricing rate ratio={rate_ratio:.3f} "
+                "(substitute/current from AWS Pricing catalog evidence)."
+            )
+        else:
+            reduction = 1.0 - request.substitute_cost_factor
+            assumptions.append(
+                f"Substitute model cost factor={request.substitute_cost_factor} "
+                f"(raw reduction up to {reduction:.0%})."
+            )
         assumptions.append("Quality impact is unknown; evaluate offline before routing changes.")
+        assumptions.append("Savings are projected ranges only — never guaranteed.")
         return reduction * 0.5, reduction, assumptions
 
     if request.scenario == WhatIfScenarioKind.PROMPT_CACHING:

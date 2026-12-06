@@ -378,23 +378,18 @@ class DashboardService:
         snapshot = self._latest_finops()
         if snapshot is None:
             return self._missing_view("models", "Model Cost Explorer", filters, pagination)
-        agg: dict[str, dict[str, Any]] = {}
-        for item in snapshot.line_items:
-            model = item.model or "unknown"
-            bucket = agg.setdefault(
-                model,
-                {"model": model, "actual_usd": 0.0, "estimated_usd": 0.0, "invocations": 0.0},
-            )
-            if item.basis == CostBasis.ACTUAL:
-                bucket["actual_usd"] += item.amount_usd
-            elif item.basis == CostBasis.ESTIMATED:
-                bucket["estimated_usd"] += item.amount_usd
-            if item.usage_quantity:
-                bucket["invocations"] += item.usage_quantity
-        rows = []
-        for bucket in agg.values():
-            basis = "actual" if bucket["actual_usd"] else "estimated" if bucket["estimated_usd"] else "missing"
-            rows.append({**bucket, "cost_basis": basis})
+        latency_repo = LatencyRepository(self.db_path)
+        latency_repo.initialize()
+        latency_summary = latency_repo.latest_summary()
+        rates = []
+        if latency_summary:
+            latency_snap = latency_repo.get_snapshot(str(latency_summary["snapshot_id"]))
+            if latency_snap is not None:
+                rates = list(latency_snap.rates)
+        from aws_ops_daemon.analytics.model_optimization import join_model_cost_and_latency
+
+        rows = join_model_cost_and_latency(finops=snapshot, rates=rates)
+        metrics = snapshot.metrics
         return self._envelope(
             view="models",
             title="Model Cost Explorer",
@@ -406,9 +401,29 @@ class DashboardService:
                     amount_usd=sum(r["actual_usd"] or 0 for r in rows),
                     basis="actual",
                     label="Actual by model",
-                )
+                ),
+                CostAmount(
+                    amount_usd=float(metrics["premium_model_spend_share"])
+                    if "premium_model_spend_share" in metrics
+                    else None,
+                    basis="actual",
+                    label="Premium model spend share (0-1)",
+                ),
             ],
             missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+            details={
+                "usage_mode_on_demand_usd": metrics.get("usage_mode_on_demand_usd"),
+                "usage_mode_batch_usd": metrics.get("usage_mode_batch_usd"),
+                "usage_mode_provisioned_usd": metrics.get("usage_mode_provisioned_usd"),
+                "growth_volume_effect_usd": metrics.get("growth_volume_effect_usd"),
+                "growth_price_effect_usd": metrics.get("growth_price_effect_usd"),
+                "growth_mix_effect_usd": metrics.get("growth_mix_effect_usd"),
+                "labels": (snapshot.dedup_report or {}).get("labels"),
+            },
+            notes=[
+                "Measured (actual/allocated), estimated, and unattributed costs are labeled separately.",
+                "expensive_model_simple_workload_candidate is a heuristic review flag, not auto-remediation.",
+            ],
         )
 
     def applications(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
@@ -542,17 +557,61 @@ class DashboardService:
         if summary is None:
             return self._missing_view("prompts", "Prompt Analytics", filters, pagination)
         metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
-        rows = [
-            {
-                "template_id": "aggregate",
-                "avg_input_tokens": metrics.get("avg_input_tokens"),
-                "avg_output_tokens": metrics.get("avg_output_tokens"),
-                "estimated_usd": metrics.get("estimated_spend_usd"),
-                "duplicate_share": metrics.get("duplicate_findings"),
-                "confidence": "medium",
-                "cost_basis": "estimated",
-            }
-        ]
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        if snap is not None:
+            for finding in snap.expensive_prompts:
+                rows.append(
+                    {
+                        "row_kind": "expensive_prompt",
+                        "finding_id": finding.finding_id,
+                        "template_id": finding.prompt_template_fingerprint or finding.finding_id,
+                        "model_id": finding.model_id,
+                        "application": finding.application,
+                        "estimated_usd": finding.total_estimated_usd,
+                        "input_tokens": finding.total_input_tokens,
+                        "output_tokens": finding.total_output_tokens,
+                        "invocation_count": finding.invocation_count,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for finding in snap.duplicates:
+                rows.append(
+                    {
+                        "row_kind": "duplicate",
+                        "finding_id": finding.finding_id,
+                        "template_id": finding.fingerprint,
+                        "fingerprint_kind": finding.fingerprint_kind,
+                        "occurrence_count": finding.occurrence_count,
+                        "model_id": finding.model_id,
+                        "application": finding.application,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for finding in snap.context_bloat:
+                rows.append(
+                    {
+                        "row_kind": "context_bloat",
+                        "finding_id": finding.finding_id,
+                        "template_id": finding.subject,
+                        "bloat_type": finding.bloat_type,
+                        "value": finding.value,
+                        "threshold": finding.threshold,
+                        "cost_basis": "estimated",
+                    }
+                )
+        if not rows:
+            rows = [
+                {
+                    "row_kind": "aggregate",
+                    "template_id": "aggregate",
+                    "avg_input_tokens": metrics.get("avg_input_tokens"),
+                    "avg_output_tokens": metrics.get("avg_output_tokens"),
+                    "estimated_usd": metrics.get("estimated_spend_usd"),
+                    "cache_hit_rate": metrics.get("cache_hit_rate"),
+                    "cost_basis": "estimated",
+                }
+            ]
         return self._envelope(
             view="prompts",
             title="Prompt Analytics",
@@ -566,10 +625,22 @@ class DashboardService:
                     else None,
                     basis="estimated",
                     label="Expensive prompt findings",
-                )
+                ),
+                CostAmount(
+                    amount_usd=float(metrics["cache_hit_rate"])
+                    if "cache_hit_rate" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Cache hit rate (0-1)",
+                ),
             ],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
-            details={"snapshot_id": summary["snapshot_id"]},
+            details={
+                "snapshot_id": summary["snapshot_id"],
+                "avg_input_tokens": metrics.get("avg_input_tokens"),
+                "cache_hit_rate": metrics.get("cache_hit_rate"),
+                "cache_eligible_input_tokens": metrics.get("cache_eligible_input_tokens"),
+            },
             notes=["Raw prompts are not returned by this API."],
         )
 
@@ -670,16 +741,35 @@ class DashboardService:
         if summary is None:
             return self._missing_view("latency", "Latency and Performance", filters, pagination)
         metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
-        rows = [
-            {
-                "model": "aggregate",
-                "p50_ms": metrics.get("p50_ms"),
-                "p95_ms": metrics.get("p95_ms"),
-                "p99_ms": metrics.get("p99_ms"),
-                "error_rate": metrics.get("error_rate"),
-                "state": summary["state"],
-            }
-        ]
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        if snap is not None:
+            for rate in snap.rates:
+                rows.append(
+                    {
+                        "model": rate.model_id or rate.grain_key,
+                        "application": rate.application,
+                        "p50_ms": rate.latency_p50_ms,
+                        "p95_ms": rate.latency_p95_ms,
+                        "p99_ms": rate.latency_p99_ms,
+                        "error_rate": rate.error_rate,
+                        "throttle_rate": rate.throttle_rate,
+                        "throughput_tps": rate.output_tokens_per_second,
+                        "invocations": rate.invocations,
+                        "state": rate.status.value,
+                    }
+                )
+        if not rows:
+            rows = [
+                {
+                    "model": "aggregate",
+                    "p50_ms": metrics.get("p50_ms"),
+                    "p95_ms": metrics.get("p95_ms"),
+                    "p99_ms": metrics.get("p99_ms"),
+                    "error_rate": metrics.get("error_rate"),
+                    "state": summary["state"],
+                }
+            ]
         return self._envelope(
             view="latency",
             title="Latency and Performance",
@@ -689,11 +779,12 @@ class DashboardService:
             kpis=[],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
             details={
-                "p95_ms": metrics.get("p95_ms"),
+                "p95_ms": metrics.get("p95_ms") or metrics.get("global_latency_p95_ms"),
                 "p50_ms": metrics.get("p50_ms"),
                 "p99_ms": metrics.get("p99_ms"),
                 "unit": "milliseconds",
                 "note": "Latency percentiles are not USD costs and are never labeled as dollar amounts.",
+                "correlation_count": len(snap.correlations) if snap is not None else 0,
             },
             notes=[
                 "Percentiles are never fabricated by averaging series percentiles.",
@@ -859,7 +950,7 @@ class DashboardService:
                 ],
                 demo=True,
             )
-        # Build context from available lens metrics.
+        # Build context from available lens metrics (include latency for model/perf rules).
         metrics: dict[str, float] = {}
         for repo_cls in (
             FinOpsRepository,
@@ -867,6 +958,7 @@ class DashboardService:
             AgentOpsRepository,
             RagAnalyticsRepository,
             StorageOptimizationRepository,
+            LatencyRepository,
         ):
             repo = repo_cls(self.db_path)
             repo.initialize()
