@@ -39,7 +39,7 @@ export function DrilldownPage(): JSX.Element {
     <section className="dashboard-view">
       <h2>Cost Drill-down</h2>
       <p>
-        Monthly spending → application → agent execution → individual invocation when telemetry
+        Month → model → application → user → invocation (or template / agent) when telemetry
         permits. Current level: <code>{level}</code>
         {parentId ? (
           <>
@@ -47,6 +47,23 @@ export function DrilldownPage(): JSX.Element {
             · parent <code>{parentId}</code>
           </>
         ) : null}
+      </p>
+      <p className="muted">
+        Jump:{" "}
+        {["month", "model", "application", "user", "template", "agent", "invocation"].map(
+          (lvl, idx) => (
+            <span key={lvl}>
+              {idx > 0 ? " · " : null}
+              <button
+                type="button"
+                className="linkish"
+                onClick={() => setParams({ level: lvl, parent_id: parentId })}
+              >
+                {lvl}
+              </button>
+            </span>
+          ),
+        )}
       </p>
       {error ? <div className="error-banner">{error}</div> : null}
       {data?.provenance.mode === "synthetic_demo" ? (

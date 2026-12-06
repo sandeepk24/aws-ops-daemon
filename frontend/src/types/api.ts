@@ -143,6 +143,7 @@ export type DashboardViewKey =
   | "storage"
   | "anomalies"
   | "recommendations"
+  | "optimization_tracking"
   | "simulator"
   | "graph"
   | "coverage"

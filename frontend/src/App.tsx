@@ -7,22 +7,26 @@ import { DrilldownPage } from "./pages/DrilldownPage";
 import { AuthProvider } from "./state/AuthContext";
 import { FiltersProvider } from "./state/FiltersContext";
 
-const navItems = [
-  { path: "/", label: "Executive Overview" },
-  { path: "/models", label: "Model Cost Explorer" },
-  { path: "/applications", label: "Application Analytics" },
-  { path: "/users", label: "User Analytics" },
-  { path: "/prompts", label: "Prompt Analytics" },
-  { path: "/agents", label: "Agent Execution" },
-  { path: "/latency", label: "Latency & Performance" },
-  { path: "/rag", label: "Knowledge Base / RAG" },
-  { path: "/storage", label: "S3 & Vector Storage" },
+const primaryNav = [
+  { path: "/", label: "Bedrock Overview" },
+  { path: "/models", label: "Models" },
+  { path: "/applications", label: "Applications" },
+  { path: "/users", label: "Users" },
+  { path: "/prompts", label: "Prompts" },
+  { path: "/latency", label: "Latency" },
+  { path: "/rag", label: "Knowledge Bases / RAG" },
   { path: "/anomalies", label: "Cost Anomalies" },
-  { path: "/recommendations", label: "Recommendations" },
+  { path: "/recommendations", label: "Remediations" },
+  { path: "/optimization-tracking", label: "Optimization Tracking" },
+  { path: "/drilldown", label: "Cost Drill-down" },
+];
+
+const secondaryNav = [
+  { path: "/agents", label: "AgentCore / Agents" },
+  { path: "/storage", label: "S3 & Vector Storage" },
   { path: "/simulator", label: "Savings Simulator" },
   { path: "/graph", label: "Dependency Graph" },
   { path: "/coverage", label: "Data Coverage" },
-  { path: "/drilldown", label: "Cost Drill-down" },
 ];
 
 export function App(): JSX.Element {
@@ -33,19 +37,32 @@ export function App(): JSX.Element {
           <header>
             <h1>AWS AI Lens</h1>
             <p>
-              FinOps, AgentOps, prompts, RAG, latency, and storage — actual vs estimated costs,
-              missing-data states, and projected recommendations (never auto-applied).
+              Bedrock-first FinOps: spend, tokens, cache, latency, RAG, anomalies, and
+              developer-ready remediations — with AgentCore, S3, and vector analytics under
+              secondary navigation.
             </p>
           </header>
           <AuthBar />
           <FilterBar />
-          <nav>
-            {navItems.map((item) => (
+          <nav aria-label="Bedrock primary">
+            {primaryNav.map((item) => (
               <NavLink
                 key={item.path}
                 to={item.path}
                 className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
                 end={item.path === "/"}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <nav className="nav-secondary" aria-label="Secondary lenses">
+            <span className="nav-section-label">Secondary</span>
+            {secondaryNav.map((item) => (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
               >
                 {item.label}
               </NavLink>
@@ -58,8 +75,8 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="overview"
-                    title="Executive Overview"
-                    description="Cross-lens spend posture with explicitly labeled actual and estimated costs."
+                    title="Bedrock Cost Overview"
+                    description="Total Bedrock expenditure, daily/monthly trends, tokens, cache, latency, RAG spend, anomalies, and optimization opportunities."
                     exportView="overview"
                     enableDrilldown
                   />
@@ -70,9 +87,10 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="models"
-                    title="Model Cost Explorer"
-                    description="Spend and usage by model with cost-basis labels."
+                    title="Cost by Model"
+                    description="Bedrock model spend breakdown with cost-basis labels and latency join when available."
                     exportView="models"
+                    enableDrilldown
                   />
                 }
               />
@@ -81,9 +99,10 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="applications"
-                    title="Application Analytics"
-                    description="Application and environment attribution from FinOps tags."
+                    title="Most Expensive Applications"
+                    description="Application and environment attribution from FinOps tags and telemetry."
                     exportView="applications"
+                    enableDrilldown
                   />
                 }
               />
@@ -92,9 +111,10 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="users"
-                    title="User Analytics"
+                    title="Most Expensive Users"
                     description="Pseudonymous HMAC fingerprints only — shared roles never become end-user identities."
                     exportView="users"
+                    enableDrilldown
                   />
                 }
               />
@@ -103,10 +123,11 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="prompts"
-                    title="Prompt Analytics"
-                    description="Restricted prompt/template analytics. Raw prompts are never returned."
+                    title="Prompt Templates & Components"
+                    description="Expensive templates, token components, and cache efficiency. Raw prompts are never returned."
                     exportView="prompts"
                     requirePromptAccess
+                    enableDrilldown
                   />
                 }
               />
@@ -116,7 +137,7 @@ export function App(): JSX.Element {
                   <DashboardView
                     view="agents"
                     title="Agent Execution Analytics"
-                    description="Agent traces, estimated spend, incomplete traces, and latency waterfalls."
+                    description="AgentCore and agent traces, estimated spend, incomplete traces, and latency waterfalls."
                     exportView="agents"
                   />
                 }
@@ -126,8 +147,8 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="latency"
-                    title="Latency and Performance"
-                    description="Percentiles and error rates without fabricating global averages."
+                    title="Model Latency Percentiles"
+                    description="P50/P95/P99 and error rates without fabricating global averages from series percentiles."
                     exportView="latency"
                   />
                 }
@@ -137,8 +158,8 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="rag"
-                    title="Knowledge Base and RAG Analytics"
-                    description="Retrieval context size, empty rates, and estimated RAG spend."
+                    title="Knowledge Base and RAG Expenditure"
+                    description="Retrieval context size, empty rates, and estimated RAG / KB spend."
                     exportView="rag"
                   />
                 }
@@ -159,9 +180,10 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="anomalies"
-                    title="Cost Anomalies"
-                    description="Growth spikes, expensive models, and idle capacity signals."
+                    title="Top Cost Anomalies"
+                    description="Growth spikes and expensive patterns — drill into models, apps, users, or invocations."
                     exportView="anomalies"
+                    enableDrilldown
                   />
                 }
               />
@@ -170,9 +192,21 @@ export function App(): JSX.Element {
                 element={
                   <DashboardView
                     view="recommendations"
-                    title="Recommendations"
-                    description="Deterministic YAML findings with confidence and projected savings ranges — never guaranteed."
+                    title="Developer Remediations"
+                    description="Evidence-backed findings with code/config changes, latency impact, risks, validation, and projected savings ranges — never guaranteed or auto-applied."
                     exportView="recommendations"
+                    showRemediationDetails
+                  />
+                }
+              />
+              <Route
+                path="/optimization-tracking"
+                element={
+                  <DashboardView
+                    view="optimization_tracking"
+                    title="Before / After Optimization Tracking"
+                    description="Operator-captured baseline and post-change spend windows to measure realized savings."
+                    exportView="optimization_tracking"
                   />
                 }
               />

@@ -18,6 +18,7 @@ interface DashboardViewProps {
   exportView?: string;
   requirePromptAccess?: boolean;
   enableDrilldown?: boolean;
+  showRemediationDetails?: boolean;
 }
 
 export function DashboardView({
@@ -27,12 +28,14 @@ export function DashboardView({
   exportView,
   requirePromptAccess = false,
   enableDrilldown = false,
+  showRemediationDetails = false,
 }: DashboardViewProps): JSX.Element {
   const { filters } = useFilters();
   const { me } = useAuth();
   const [data, setData] = useState<DashboardEnvelope | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedFinding, setSelectedFinding] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
     if (requirePromptAccess && me && !me.prompt_analytics_allowed) {
@@ -48,6 +51,7 @@ export function DashboardView({
         if (!cancelled) {
           setData(envelope);
           setError(null);
+          setSelectedFinding(null);
         }
       })
       .catch((err: unknown) => {
@@ -103,9 +107,51 @@ export function DashboardView({
             ))}
           </div>
 
+          {data.details && Object.keys(data.details).length > 0 && view === "overview" ? (
+            <div className="panel">
+              <h3>Bedrock priority signals</h3>
+              <ul className="detail-list">
+                {data.details.top_model ? (
+                  <li>
+                    Top model: <code>{String(data.details.top_model)}</code>
+                  </li>
+                ) : null}
+                {data.details.top_application ? (
+                  <li>
+                    Top application: <code>{String(data.details.top_application)}</code>
+                  </li>
+                ) : null}
+                {data.details.top_prompt_template ? (
+                  <li>
+                    Top prompt template: <code>{String(data.details.top_prompt_template)}</code>
+                  </li>
+                ) : null}
+                {data.details.avg_input_tokens != null ? (
+                  <li>Avg input tokens: {String(data.details.avg_input_tokens)}</li>
+                ) : null}
+                {data.details.avg_output_tokens != null ? (
+                  <li>Avg output tokens: {String(data.details.avg_output_tokens)}</li>
+                ) : null}
+                {data.details.avg_retrieved_context_tokens != null ? (
+                  <li>
+                    Avg retrieved context tokens: {String(data.details.avg_retrieved_context_tokens)}
+                  </li>
+                ) : null}
+              </ul>
+              <p className="muted">
+                Quick links: <Link to="/models">models</Link> ·{" "}
+                <Link to="/applications">applications</Link> · <Link to="/users">users</Link> ·{" "}
+                <Link to="/prompts">prompts</Link> · <Link to="/rag">RAG</Link> ·{" "}
+                <Link to="/anomalies">anomalies</Link> ·{" "}
+                <Link to="/recommendations">remediations</Link> ·{" "}
+                <Link to="/optimization-tracking">optimization tracking</Link>
+              </p>
+            </div>
+          ) : null}
+
           {data.trends.length > 0 ? (
             <div className="panel">
-              <h3>Trends</h3>
+              <h3>Daily / monthly spending trends</h3>
               <TrendChart points={data.trends} />
             </div>
           ) : null}
@@ -155,12 +201,21 @@ export function DashboardView({
               <SortableTable
                 table={data.table}
                 onRowClick={
-                  enableDrilldown
+                  enableDrilldown || showRemediationDetails
                     ? (row) => {
-                        const next = row.next_level;
-                        if (typeof next === "string" && next) {
+                        if (showRemediationDetails) {
+                          setSelectedFinding(row);
+                          return;
+                        }
+                        const next =
+                          typeof row.next_level === "string"
+                            ? row.next_level
+                            : typeof row.drilldown_model === "string"
+                              ? "model"
+                              : null;
+                        if (next) {
                           window.location.assign(
-                            `/drilldown?level=${encodeURIComponent(next)}&parent_id=${encodeURIComponent(String(row.id ?? row.label ?? ""))}`,
+                            `/drilldown?level=${encodeURIComponent(next)}&parent_id=${encodeURIComponent(String(row.id ?? row.label ?? row.anomaly_id ?? ""))}`,
                           );
                         }
                       }
@@ -170,9 +225,85 @@ export function DashboardView({
               {enableDrilldown ? (
                 <p className="muted">
                   Click a row to drill down when telemetry permits. Or open{" "}
-                  <Link to="/drilldown?level=month">monthly drill-down</Link>.
+                  <Link to="/drilldown?level=month">monthly drill-down</Link>
+                  {view === "anomalies" ? (
+                    <>
+                      {" "}
+                      · anomaly grains:{" "}
+                      <Link to="/drilldown?level=model">model</Link> ·{" "}
+                      <Link to="/drilldown?level=application">application</Link> ·{" "}
+                      <Link to="/drilldown?level=user">user</Link> ·{" "}
+                      <Link to="/drilldown?level=invocation">invocation</Link>
+                    </>
+                  ) : null}
+                  .
                 </p>
               ) : null}
+              {showRemediationDetails ? (
+                <p className="muted">
+                  Click a finding for developer-ready remediation details. Track realized savings in{" "}
+                  <Link to="/optimization-tracking">Optimization Tracking</Link>.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {selectedFinding && showRemediationDetails ? (
+            <div className="panel remediation-panel">
+              <h3>{String(selectedFinding.title ?? "Remediation")}</h3>
+              <dl className="remediation-grid">
+                <dt>Application</dt>
+                <dd>{String(selectedFinding.affected_application ?? "unknown")}</dd>
+                <dt>Model</dt>
+                <dd>{String(selectedFinding.affected_model ?? "unknown")}</dd>
+                <dt>Root cause</dt>
+                <dd>{String(selectedFinding.root_cause_hypothesis ?? "—")}</dd>
+                <dt>Current spend</dt>
+                <dd>{formatUsd(numberOrNull(selectedFinding.current_estimated_cost_usd))}</dd>
+                <dt>Savings range</dt>
+                <dd>
+                  {formatUsd(numberOrNull(selectedFinding.projected_savings_low))} –{" "}
+                  {formatUsd(numberOrNull(selectedFinding.projected_savings_high))} (not guaranteed)
+                </dd>
+                <dt>Confidence</dt>
+                <dd>{String(selectedFinding.confidence ?? "—")}</dd>
+                <dt>Latency impact</dt>
+                <dd>{String(selectedFinding.latency_impact ?? "—")}</dd>
+                <dt>Evidence</dt>
+                <dd>
+                  <pre>{JSON.stringify(selectedFinding.observed_evidence ?? {}, null, 2)}</pre>
+                </dd>
+                <dt>Code / config changes</dt>
+                <dd>
+                  <ul>
+                    {asStringList(selectedFinding.code_or_config_changes).map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                </dd>
+                <dt>Validation</dt>
+                <dd>
+                  <ul>
+                    {asStringList(selectedFinding.validation_plan).map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                </dd>
+                <dt>Risks</dt>
+                <dd>
+                  <ul>
+                    {asStringList(selectedFinding.quality_risks).map((r) => (
+                      <li key={`q-${r}`}>Quality: {r}</li>
+                    ))}
+                    {asStringList(selectedFinding.security_risks).map((r) => (
+                      <li key={`s-${r}`}>Security: {r}</li>
+                    ))}
+                    {selectedFinding.operational_risk ? (
+                      <li>Operational: {String(selectedFinding.operational_risk)}</li>
+                    ) : null}
+                  </ul>
+                </dd>
+              </dl>
             </div>
           ) : null}
 
@@ -191,4 +322,9 @@ export function DashboardView({
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" ? value : null;
+}
+
+function asStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
 }

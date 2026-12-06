@@ -72,6 +72,7 @@ const VIEW_PATHS: Record<DashboardViewKey, string> = {
   storage: "/api/v1/dashboard/storage",
   anomalies: "/api/v1/dashboard/anomalies",
   recommendations: "/api/v1/dashboard/recommendations",
+  optimization_tracking: "/api/v1/dashboard/optimization-tracking",
   simulator: "/api/v1/dashboard/simulator",
   graph: "/api/v1/dashboard/graph",
   coverage: "/api/v1/dashboard/coverage",

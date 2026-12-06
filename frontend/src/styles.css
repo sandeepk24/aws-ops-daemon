@@ -44,7 +44,22 @@ nav {
   display: flex;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin: 1rem 0 1.25rem;
+  margin: 1rem 0 0.5rem;
+  align-items: center;
+}
+
+.nav-secondary {
+  margin-top: 0;
+  margin-bottom: 1.25rem;
+  opacity: 0.92;
+}
+
+.nav-section-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-right: 0.35rem;
 }
 
 .nav-link {
@@ -61,6 +76,45 @@ nav {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+}
+
+button.linkish {
+  background: none;
+  border: none;
+  color: var(--estimated);
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.remediation-grid {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  gap: 0.45rem 0.85rem;
+}
+
+.remediation-grid dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.remediation-grid dd {
+  margin: 0;
+}
+
+.remediation-grid pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+  background: var(--panel-2);
+  padding: 0.5rem;
+  border-radius: 0.35rem;
+}
+
+.detail-list {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
 }
 
 .auth-bar,
