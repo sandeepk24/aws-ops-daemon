@@ -24,6 +24,7 @@ _CHUNK_ID_KEYS = ("chunkId", "chunk_id", "metadata.x-amz-bedrock-kb-chunk-id", "
 @dataclass
 class PassiveRetrievalEvent:
     knowledge_base_id: str | None = None
+    application: str | None = None
     top_k: int | None = None
     returned_chunks: int | None = None
     returned_context_chars: int | None = None
@@ -31,6 +32,7 @@ class PassiveRetrievalEvent:
     empty_result: bool = False
     failure: bool = False
     duplicate_chunk_count: int = 0
+    retrieval_latency_ms: float | None = None
     rerank_latency_ms: float | None = None
     source: str = "logs"
     attributes: dict[str, Any] = field(default_factory=dict)
@@ -100,6 +102,14 @@ def parse_retrieval_log_message(message: str) -> PassiveRetrievalEvent | None:
         return None
 
     kb_id = _find_str(payload, ("knowledgeBaseId", "knowledge_base_id", "kbId"))
+    application = _find_str(
+        payload,
+        ("Application", "application", "app", "requestMetadata.Application"),
+    )
+    if application is None:
+        metadata = payload.get("requestMetadata") or payload.get("metadata") or {}
+        if isinstance(metadata, dict):
+            application = _find_str(metadata, ("Application", "application", "app"))
     top_k = _extract_top_k(payload)
     chunks = _extract_chunks(payload)
     returned = len(chunks) if chunks is not None else _find_int(payload, ("resultCount", "returnedResults"))
@@ -124,9 +134,13 @@ def parse_retrieval_log_message(message: str) -> PassiveRetrievalEvent | None:
         or str(payload.get("status") or "").upper() in {"FAILED", "ERROR"}
     )
     rerank = _find_float(payload, ("rerankLatencyMs", "rerank_latency_ms", "rerankingLatencyMs"))
+    retrieval_latency = _find_float(
+        payload, ("retrievalLatencyMs", "latencyMs", "durationMs", "latency_ms")
+    )
 
     return PassiveRetrievalEvent(
         knowledge_base_id=kb_id,
+        application=application,
         top_k=top_k,
         returned_chunks=returned,
         returned_context_chars=context_chars,
@@ -134,6 +148,7 @@ def parse_retrieval_log_message(message: str) -> PassiveRetrievalEvent | None:
         empty_result=empty,
         failure=failure,
         duplicate_chunk_count=duplicate,
+        retrieval_latency_ms=retrieval_latency,
         rerank_latency_ms=rerank,
         attributes={"keys": sorted(payload.keys())[:20]},
     )

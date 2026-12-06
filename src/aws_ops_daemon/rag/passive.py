@@ -22,7 +22,9 @@ def analyze_passive_retrieval(
     for event in events:
         by_kb[event.knowledge_base_id].append(event)
 
-    kb_keys = set(by_kb.keys()) | set(metric_aggregates.keys()) | set((vector_utilization_by_kb or {}).keys())
+    kb_keys = set(by_kb.keys()) | set(metric_aggregates.keys()) | set(
+        (vector_utilization_by_kb or {}).keys()
+    )
     if not kb_keys:
         return [
             RetrievalPassiveStats(
@@ -83,11 +85,13 @@ def _stats_for_kb(
         if event.returned_chunks and event.returned_chunks > 0:
             dup_rates.append(event.duplicate_chunk_count / event.returned_chunks)
     rerank = [e.rerank_latency_ms for e in events if e.rerank_latency_ms is not None]
+    event_latencies = [e.retrieval_latency_ms for e in events if e.retrieval_latency_ms is not None]
     span_latencies = [
         float(e.attributes["duration_ms"])
         for e in events
         if e.attributes.get("duration_ms") is not None
     ]
+    apps = sorted({e.application for e in events if e.application})
 
     avg_top_k = _avg(top_ks)
     if avg_top_k is None and settings.default_top_k_assumption is not None:
@@ -95,8 +99,8 @@ def _stats_for_kb(
         evidence["top_k_assumed"] = True
 
     latency = metrics.get("latency_ms")
-    if latency is None and span_latencies:
-        latency = _avg(span_latencies)
+    if latency is None:
+        latency = _avg(event_latencies) if event_latencies else _avg(span_latencies)
 
     status = MissingDataState.AVAILABLE if events and metrics else MissingDataState.PARTIAL
     if not events and metrics:
@@ -105,9 +109,12 @@ def _stats_for_kb(
     if events and not metrics:
         status = MissingDataState.PARTIAL
         evidence["missing"] = "cloudwatch_kb_metrics"
+    if avg_top_k is not None and avg_top_k >= settings.excessive_top_k_threshold:
+        evidence["excessive_top_k"] = True
 
     return RetrievalPassiveStats(
         knowledge_base_id=kb_id,
+        application=apps[0] if len(apps) == 1 else None,
         retrieval_requests=requests,
         empty_result_rate=empty_rate,
         failure_rate=failure_rate,
@@ -116,12 +123,13 @@ def _stats_for_kb(
         avg_returned_context_chars=_avg(context_chars),
         avg_rag_context_tokens=_avg(tokens),
         duplicate_chunk_rate=_avg(dup_rates),
-        rerank_latency_ms=_avg(rerank) if rerank else latency,
+        retrieval_latency_ms=latency,
+        rerank_latency_ms=_avg(rerank) if rerank else None,
         rerank_estimated_usd=None,
         rerank_cost_status=MissingDataState.MISSING,
         vector_utilization=vector_util.get(kb_id) if kb_id else None,
         status=status,
-        evidence=evidence,
+        evidence={**evidence, "applications": apps},
     )
 
 
