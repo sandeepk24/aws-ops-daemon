@@ -159,6 +159,12 @@ def test_recommendations_require_evidence_and_calculation_method() -> None:
             "avg_input_tokens": 12000.0,
             "estimated_input_token_spend_usd": 100.0,
         },
+        labels={
+            "top_application": "claims-assistant",
+            "top_model": "anthropic.claude-3-5-sonnet",
+            "top_prompt_template": "claims.v3",
+            "measurement_period": "2026-11",
+        },
         measurement_period="2026-11",
         account_id="111122223333",
     )
@@ -171,3 +177,9 @@ def test_recommendations_require_evidence_and_calculation_method() -> None:
         assert finding.calculation_method
         assert finding.savings_guaranteed is False
         assert finding.unsupported_conclusion is False
+        assert finding.root_cause_hypothesis
+        assert finding.validation_plan
+        assert finding.code_or_config_changes or finding.remediation_steps
+        assert finding.latency_impact is not None or finding.rule_id
+        assert finding.affected_application == "claims-assistant" or finding.affected_application is None
+

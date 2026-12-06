@@ -68,15 +68,39 @@ def test_all_dashboard_views_respond_in_demo_mode() -> None:
         "/api/v1/dashboard/storage",
         "/api/v1/dashboard/anomalies",
         "/api/v1/dashboard/recommendations",
+        "/api/v1/dashboard/optimization-tracking",
         "/api/v1/dashboard/simulator",
         "/api/v1/dashboard/graph",
         "/api/v1/dashboard/coverage",
         "/api/v1/dashboard/costs/drilldown?level=month",
+        "/api/v1/dashboard/costs/drilldown?level=model",
+        "/api/v1/dashboard/costs/drilldown?level=user",
+        "/api/v1/dashboard/costs/drilldown?level=template",
     ]
     for path in paths:
         response = client.get(path)
         assert response.status_code == 200, path
         assert response.json()["provenance"]["mode"] == "synthetic_demo"
+
+
+def test_bedrock_overview_is_primary_landing_in_demo() -> None:
+    client = TestClient(create_app(ApplicationContainer(config=build_config())))
+    response = client.get("/api/v1/dashboard/overview?demo=true")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["title"] == "Bedrock Cost Overview"
+    assert body["details"]["landing"] == "bedrock"
+    labels = [kpi["label"].lower() for kpi in body["kpis"]]
+    assert any("bedrock" in label or "expenditure" in label or "actual" in label for label in labels)
+
+
+def test_recommendations_include_developer_remediation_fields_in_demo() -> None:
+    client = TestClient(create_app(ApplicationContainer(config=build_config())))
+    response = client.get("/api/v1/dashboard/recommendations?demo=true")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["title"] in {"Recommendations", "Developer Remediations"}
+    assert body["table"]["total_rows"] >= 1
 
 
 def test_export_formats() -> None:

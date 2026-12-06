@@ -37,6 +37,8 @@ def test_each_rule_has_required_finding_fields() -> None:
         assert rule.remediation_steps
         assert rule.validation_plan
         assert rule.rollback_plan
+        assert rule.latency_impact
+        assert rule.code_or_config_changes
         assert rule.savings.savings_fraction_low <= rule.savings.savings_fraction_high
         assert rule.savings_groups
 
