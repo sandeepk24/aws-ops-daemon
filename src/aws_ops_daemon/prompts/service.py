@@ -172,20 +172,9 @@ class PromptAnalyticsService:
         coverage_report = analyzed["coverage"]
         assert isinstance(coverage_report, CoverageReport)
 
-        metrics = {
-            "records_parsed": float(len(records)),
-            "expensive_prompt_findings": float(len(analyzed["expensive_prompts"])),  # type: ignore[arg-type]
-            "top_spender_rows": float(len(analyzed["top_spenders"])),  # type: ignore[arg-type]
-            "growth_findings": float(len(analyzed["growth_findings"])),  # type: ignore[arg-type]
-            "duplicate_findings": float(len(analyzed["duplicates"])),  # type: ignore[arg-type]
-            "context_bloat_findings": float(len(analyzed["context_bloat"])),  # type: ignore[arg-type]
-            "missing_model_id": float(coverage_report.missing_model_id),
-            "unattributed_estimated_cost_records": float(
-                coverage_report.unattributed_estimated_cost_records
-            ),
-            "sources_missing_logs": float(coverage_report.sources_missing_logs),
-            "persist_raw_content": 1.0 if self._config.prompts.persist_raw_content else 0.0,
-        }
+        metrics = dict(analyzed.get("snapshot_metrics") or {})  # type: ignore[arg-type]
+        metrics.setdefault("records_parsed", float(len(records)))
+        metrics.setdefault("persist_raw_content", 1.0 if self._config.prompts.persist_raw_content else 0.0)
 
         state = _snapshot_state(records, errors)
         summary = (

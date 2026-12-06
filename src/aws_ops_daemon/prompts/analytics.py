@@ -34,6 +34,17 @@ def analyze_invocation_records(
     bloat = find_context_bloat(records, settings)
     distributions = build_distributions(records)
     coverage = build_coverage_report(records, seed=coverage_seed)
+    snapshot_metrics = compute_prompt_snapshot_metrics(
+        records,
+        expensive=expensive,
+        duplicates=duplicates,
+        growth=growth,
+        bloat=bloat,
+        spenders=spenders,
+        distributions=distributions,
+        coverage=coverage,
+        settings=settings,
+    )
     return {
         "expensive_prompts": expensive,
         "top_spenders": spenders,
@@ -42,7 +53,98 @@ def analyze_invocation_records(
         "context_bloat": bloat,
         "distributions": distributions,
         "coverage": coverage,
+        "snapshot_metrics": snapshot_metrics,
     }
+
+
+def compute_cache_metrics(records: list[NormalizedInvocationRecord]) -> dict[str, float]:
+    """Derive prompt-cache utilization metrics from parsed token fields.
+
+    Formula (documented):
+      cache_hit_rate = cache_read / max(cache_read + non_cache_input, 1)
+      where non_cache_input = max(sum(input_tokens) - cache_read, 0)
+    Eligible tokens are input tokens on records that observed any cache activity.
+    """
+    cache_read = float(sum(r.cache_read_tokens or 0 for r in records))
+    cache_write = float(sum(r.cache_write_tokens or 0 for r in records))
+    input_tokens = float(sum(r.input_tokens or 0 for r in records))
+    non_cache_input = max(input_tokens - cache_read, 0.0)
+    denom = max(cache_read + non_cache_input, 1.0)
+    eligible = float(
+        sum(
+            (r.input_tokens or 0)
+            for r in records
+            if (r.cache_read_tokens or 0) > 0 or (r.cache_write_tokens or 0) > 0
+        )
+    )
+    return {
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        "cache_hit_rate": cache_read / denom,
+        "cache_eligible_input_tokens": eligible,
+    }
+
+
+def compute_prompt_snapshot_metrics(
+    records: list[NormalizedInvocationRecord],
+    *,
+    expensive: list,
+    duplicates: list,
+    growth: list,
+    bloat: list,
+    spenders: list,
+    distributions: list[DistributionSummary],
+    coverage: CoverageReport,
+    settings: PromptAnalyticsSettings,
+) -> dict[str, float]:
+    input_vals = [float(r.input_tokens) for r in records if r.input_tokens is not None]
+    output_vals = [float(r.output_tokens) for r in records if r.output_tokens is not None]
+    estimated = [float(r.estimated_usd) for r in records if r.estimated_usd is not None]
+    metrics: dict[str, float] = {
+        "records_parsed": float(len(records)),
+        "expensive_prompt_findings": float(len(expensive)),
+        "top_spender_rows": float(len(spenders)),
+        "growth_findings": float(len(growth)),
+        "duplicate_findings": float(len(duplicates)),
+        "context_bloat_findings": float(len(bloat)),
+        "missing_model_id": float(coverage.missing_model_id),
+        "unattributed_estimated_cost_records": float(coverage.unattributed_estimated_cost_records),
+        "sources_missing_logs": float(coverage.sources_missing_logs),
+        "persist_raw_content": 1.0 if settings.persist_raw_content else 0.0,
+        **compute_cache_metrics(records),
+    }
+    if input_vals:
+        ordered = sorted(input_vals)
+        metrics["avg_input_tokens"] = sum(ordered) / len(ordered)
+        metrics["p95_input_tokens"] = _percentile(ordered, 95)
+    if output_vals:
+        ordered = sorted(output_vals)
+        metrics["avg_output_tokens"] = sum(ordered) / len(ordered)
+        metrics["p95_output_tokens"] = _percentile(ordered, 95)
+    if estimated:
+        metrics["estimated_spend_usd"] = float(sum(estimated))
+        # Without per-token price split on records, attribute estimated spend
+        # proportionally by token counts when both sides exist.
+        in_sum = sum(input_vals) if input_vals else 0.0
+        out_sum = sum(output_vals) if output_vals else 0.0
+        token_sum = in_sum + out_sum
+        if token_sum > 0:
+            metrics["estimated_input_token_spend_usd"] = metrics["estimated_spend_usd"] * (
+                in_sum / token_sum
+            )
+            metrics["estimated_output_token_spend_usd"] = metrics["estimated_spend_usd"] * (
+                out_sum / token_sum
+            )
+    prefix_dups = [d for d in duplicates if getattr(d, "fingerprint_kind", "") == "prefix"]
+    if records:
+        metrics["repeated_prefix_share"] = float(len(prefix_dups)) / float(max(len(records), 1))
+    # Preserve distribution means when present.
+    for dist in distributions:
+        if dist.mean is not None and dist.sample_count > 0:
+            metrics[f"dist_{dist.metric_name}_mean"] = float(dist.mean)
+            if dist.p95 is not None:
+                metrics[f"dist_{dist.metric_name}_p95"] = float(dist.p95)
+    return metrics
 
 
 def find_expensive_prompts(
