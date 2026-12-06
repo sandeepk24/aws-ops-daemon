@@ -26,8 +26,12 @@ from aws_ops_daemon.inventory.repository import InventoryRepository
 from aws_ops_daemon.latency.repository import LatencyRepository
 from aws_ops_daemon.prompts.repository import PromptAnalyticsRepository
 from aws_ops_daemon.rag.repository import RagAnalyticsRepository
-from aws_ops_daemon.recommendations.engine.context import build_context
+from aws_ops_daemon.recommendations.engine.context import build_context, merge_lens_metrics
 from aws_ops_daemon.recommendations.engine.service import RecommendationEngineService
+from aws_ops_daemon.recommendations.outcomes import (
+    OptimizationOutcomesRepository,
+    plan_outcome_from_finding,
+)
 from aws_ops_daemon.storage_opt.repository import StorageOptimizationRepository
 
 VIEW_COLUMNS: dict[str, list[TableColumn]] = {
@@ -112,9 +116,25 @@ VIEW_COLUMNS: dict[str, list[TableColumn]] = {
         TableColumn(key="finding_id", label="Finding ID"),
         TableColumn(key="severity", label="Severity"),
         TableColumn(key="title", label="Title"),
+        TableColumn(key="affected_application", label="Application"),
+        TableColumn(key="affected_model", label="Model"),
+        TableColumn(key="current_estimated_cost_usd", label="Current spend"),
         TableColumn(key="projected_savings_low", label="Savings low"),
         TableColumn(key="projected_savings_high", label="Savings high"),
         TableColumn(key="confidence", label="Confidence"),
+        TableColumn(key="latency_impact", label="Latency impact"),
+        TableColumn(key="savings_guaranteed", label="Guaranteed?"),
+    ],
+    "optimization_tracking": [
+        TableColumn(key="outcome_id", label="Outcome ID"),
+        TableColumn(key="title", label="Title"),
+        TableColumn(key="application", label="Application"),
+        TableColumn(key="model_id", label="Model"),
+        TableColumn(key="baseline_spend_usd", label="Baseline USD"),
+        TableColumn(key="post_spend_usd", label="Post-change USD"),
+        TableColumn(key="projected_savings_high", label="Projected high"),
+        TableColumn(key="realized_savings_usd", label="Realized USD"),
+        TableColumn(key="status", label="Status"),
         TableColumn(key="savings_guaranteed", label="Guaranteed?"),
     ],
     "simulator": [
@@ -232,6 +252,85 @@ class DashboardService:
             return None
         return repo.get_snapshot(str(summary["snapshot_id"]))
 
+    def _summary_metrics(self, repo: Any) -> dict[str, float]:
+        repo.initialize()
+        summary = repo.latest_summary()
+        if summary is None:
+            return {}
+        raw = summary.get("metrics") or {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, float] = {}
+        for key, value in raw.items():
+            if isinstance(value, (int, float)):
+                out[str(key)] = float(value)
+        return out
+
+    def _collect_cross_lens_metrics(self) -> tuple[dict[str, float], dict[str, str]]:
+        """Merge latest numeric metrics and string labels across Bedrock lenses."""
+        finops = self._latest_finops()
+        finops_metrics = (
+            {k: float(v) for k, v in finops.metrics.items() if isinstance(v, (int, float))}
+            if finops is not None
+            else {}
+        )
+        prompt_repo = PromptAnalyticsRepository(self.db_path)
+        rag_repo = RagAnalyticsRepository(self.db_path)
+        latency_repo = LatencyRepository(self.db_path)
+        agent_repo = AgentOpsRepository(self.db_path)
+        storage_repo = StorageOptimizationRepository(self.db_path)
+        metrics = merge_lens_metrics(
+            finops_metrics,
+            self._summary_metrics(prompt_repo),
+            self._summary_metrics(rag_repo),
+            self._summary_metrics(latency_repo),
+            self._summary_metrics(agent_repo),
+            self._summary_metrics(storage_repo),
+        )
+        labels: dict[str, str] = {}
+        if finops is not None:
+            for key in ("top_application", "top_model", "measurement_period"):
+                value = finops.metrics.get(key) if hasattr(finops, "metrics") else None
+                # Dimensional labels may live on snapshot attributes/notes; keep string-only.
+                if isinstance(value, str) and value:
+                    labels[key] = value
+            for item in finops.line_items:
+                if item.application and "top_application" not in labels:
+                    labels["top_application"] = item.application
+                if item.model and "top_model" not in labels:
+                    labels["top_model"] = item.model
+        prompt_summary = prompt_repo.latest_summary()
+        if prompt_summary is not None:
+            snap = prompt_repo.get_snapshot(str(prompt_summary["snapshot_id"]))
+            if snap is not None:
+                for key, value in (snap.labels or {}).items():
+                    if isinstance(value, str) and value:
+                        labels.setdefault(str(key), value)
+        outcomes = OptimizationOutcomesRepository(self.db_path)
+        outcomes.initialize()
+        metrics.update(outcomes.summary_metrics())
+        return metrics, labels
+
+    def _recommendation_allocated_savings(
+        self,
+        metrics: dict[str, float],
+        labels: dict[str, str],
+        filters: GlobalFilters,
+    ) -> float | None:
+        if not metrics:
+            return None
+        engine = RecommendationEngineService(settings=self.config.recommendation_engine)
+        report = engine.evaluate(
+            build_context(
+                metrics=metrics,
+                labels=labels,
+                account_id=filters.account_id,
+                environment=filters.environment,
+            ),
+            include_what_if=False,
+        )
+        return report.total_allocated_savings_usd
+
     def _envelope(
         self,
         *,
@@ -276,60 +375,99 @@ class DashboardService:
                     "actual_usd": t.actual_usd,
                     "estimated_usd": t.estimated_usd,
                     "invocations": t.invocations,
+                    "next_level": "model",
+                    "id": t.period,
+                    "label": t.period,
                 }
                 for t in demo_data.demo_trends()
             ]
             return self._envelope(
                 view="overview",
-                title="Executive Overview",
+                title="Bedrock Cost Overview",
                 filters=filters,
                 pagination=pagination,
                 rows=rows,
-                kpis=demo_data.demo_kpis_overview(),
+                kpis=[
+                    *demo_data.demo_kpis_overview(),
+                    CostAmount(amount_usd=0.42, basis="estimated", label="Cache hit rate (0-1)"),
+                    CostAmount(amount_usd=450.0, basis="estimated", label="Estimated RAG context spend"),
+                ],
                 trends=demo_data.demo_trends(),
                 comparisons=[
                     {"label": "actual_vs_estimated", "actual_usd": 5800.0, "estimated_usd": 5710.0}
                 ],
                 missing=demo_data.demo_missing_partial(),
-                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                details={
+                    "landing": "bedrock",
+                    "priority_panels": [
+                        "total_bedrock_spend",
+                        "trends",
+                        "models",
+                        "applications",
+                        "users",
+                        "prompts",
+                        "tokens",
+                        "cache",
+                        "latency",
+                        "rag",
+                        "anomalies",
+                        "optimization_opportunities",
+                    ],
+                },
+                notes=[
+                    "SYNTHETIC DEMO DATA — not from your AWS account",
+                    "Bedrock is the primary landing lens; AgentCore/S3/vector remain available under secondary navigation.",
+                ],
                 demo=True,
             )
 
         snapshot = self._latest_finops()
-        if snapshot is None:
+        metrics, labels = self._collect_cross_lens_metrics()
+        if snapshot is None and not metrics:
             return self._envelope(
                 view="overview",
-                title="Executive Overview",
+                title="Bedrock Cost Overview",
                 filters=filters,
                 pagination=pagination,
                 rows=[],
-                kpis=[CostAmount(amount_usd=None, basis="missing", label="No FinOps snapshot")],
+                kpis=[CostAmount(amount_usd=None, basis="missing", label="No Bedrock FinOps snapshot")],
                 missing=MissingDataBanner(
                     state="MISSING",
                     message="No FinOps snapshots persisted. Run analyze-finops or enable demo mode.",
                 ),
             )
 
-        actual = sum(
-            i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ACTUAL
-        )
-        estimated = sum(
-            i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ESTIMATED
-        )
+        actual = 0.0
+        estimated = 0.0
         by_period: dict[str, dict[str, float]] = {}
-        for item in snapshot.line_items:
-            key = item.period_start.isoformat()[:7]
-            bucket = by_period.setdefault(key, {"actual_usd": 0.0, "estimated_usd": 0.0})
-            if item.basis == CostBasis.ACTUAL:
-                bucket["actual_usd"] += item.amount_usd
-            elif item.basis == CostBasis.ESTIMATED:
-                bucket["estimated_usd"] += item.amount_usd
+        state = "MISSING"
+        summary = "No FinOps snapshot"
+        snapshot_id = None
+        if snapshot is not None:
+            actual = sum(i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ACTUAL)
+            estimated = sum(
+                i.amount_usd for i in snapshot.line_items if i.basis == CostBasis.ESTIMATED
+            )
+            for item in snapshot.line_items:
+                key = item.period_start.isoformat()[:7]
+                bucket = by_period.setdefault(key, {"actual_usd": 0.0, "estimated_usd": 0.0})
+                if item.basis == CostBasis.ACTUAL:
+                    bucket["actual_usd"] += item.amount_usd
+                elif item.basis == CostBasis.ESTIMATED:
+                    bucket["estimated_usd"] += item.amount_usd
+            state = snapshot.state.value
+            summary = snapshot.summary
+            snapshot_id = snapshot.snapshot_id
+
         rows = [
             {
                 "period": period,
                 "actual_usd": vals["actual_usd"],
                 "estimated_usd": vals["estimated_usd"],
                 "invocations": None,
+                "id": period,
+                "label": period,
+                "next_level": "model",
             }
             for period, vals in sorted(by_period.items())
         ]
@@ -341,25 +479,91 @@ class DashboardService:
             )
             for r in rows
         ]
+        projected = metrics.get("projected_token_savings_high")
+        if "optimization_opportunities_usd" in metrics:
+            projected = metrics["optimization_opportunities_usd"]
+        # Prefer recommendation allocated savings when available.
+        engine_projected = self._recommendation_allocated_savings(metrics, labels, filters)
+        if engine_projected is not None:
+            projected = engine_projected
+
+        kpis = [
+            CostAmount(amount_usd=actual if snapshot else None, basis="actual", label="Total Bedrock expenditure (actual CE/CUR)"),
+            CostAmount(
+                amount_usd=estimated if snapshot else metrics.get("estimated_spend_usd"),
+                basis="estimated",
+                label="Estimated Bedrock / token spend",
+            ),
+            CostAmount(
+                amount_usd=metrics.get("estimated_input_token_spend_usd"),
+                basis="estimated",
+                label="Input token spend (estimated)",
+            ),
+            CostAmount(
+                amount_usd=metrics.get("estimated_output_token_spend_usd"),
+                basis="estimated",
+                label="Output token spend (estimated)",
+            ),
+            CostAmount(
+                amount_usd=metrics.get("cache_hit_rate"),
+                basis="estimated",
+                label="Prompt cache hit rate (0-1)",
+            ),
+            CostAmount(
+                amount_usd=metrics.get("global_latency_p95_ms"),
+                basis="estimated",
+                label="Model latency P95 (ms)",
+            ),
+            CostAmount(
+                amount_usd=metrics.get("estimated_rag_context_spend_usd"),
+                basis="estimated",
+                label="Knowledge Base / RAG expenditure (estimated)",
+            ),
+            CostAmount(
+                amount_usd=float(snapshot.metrics.get("anomaly_count", 0.0)) if snapshot else metrics.get("anomaly_count"),
+                basis="actual",
+                label="Top cost anomalies (count)",
+            ),
+            CostAmount(
+                amount_usd=projected,
+                basis="projected",
+                label="Estimated optimization opportunities (not guaranteed)",
+            ),
+        ]
         return self._envelope(
             view="overview",
-            title="Executive Overview",
+            title="Bedrock Cost Overview",
             filters=filters,
             pagination=pagination,
             rows=rows,
-            kpis=[
-                CostAmount(amount_usd=actual, basis="actual", label="Actual spend (CE/CUR)"),
-                CostAmount(amount_usd=estimated, basis="estimated", label="Estimated spend"),
-                CostAmount(
-                    amount_usd=float(snapshot.metrics.get("anomaly_count", 0.0)),
-                    basis="actual",
-                    label="Anomaly count (metric)",
-                ),
-            ],
+            kpis=kpis,
             trends=trends,
             comparisons=[{"label": "actual_vs_estimated", "actual_usd": actual, "estimated_usd": estimated}],
-            missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
-            details={"snapshot_id": snapshot.snapshot_id},
+            missing=MissingDataBanner(state=state, message=summary),
+            details={
+                "snapshot_id": snapshot_id,
+                "landing": "bedrock",
+                "avg_input_tokens": metrics.get("avg_input_tokens"),
+                "avg_output_tokens": metrics.get("avg_output_tokens"),
+                "avg_retrieved_context_tokens": metrics.get("avg_retrieved_context_tokens"),
+                "top_application": labels.get("top_application"),
+                "top_model": labels.get("top_model"),
+                "top_prompt_template": labels.get("top_prompt_template"),
+                "deep_links": {
+                    "models": "/models",
+                    "applications": "/applications",
+                    "users": "/users",
+                    "prompts": "/prompts",
+                    "rag": "/rag",
+                    "anomalies": "/anomalies",
+                    "recommendations": "/recommendations",
+                    "optimization_tracking": "/optimization-tracking",
+                },
+            },
+            notes=[
+                "Bedrock is the primary landing lens. AgentCore, S3, and vector storage remain available under secondary navigation.",
+                "Projected optimization opportunities are never guaranteed and remediations are never auto-applied.",
+            ],
         )
 
     def models(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
@@ -1095,30 +1299,61 @@ class DashboardService:
 
     def anomalies(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
         if self.use_demo(filters):
+            rows = []
+            for row in demo_data.demo_table_rows("anomalies"):
+                rows.append(
+                    {
+                        **row,
+                        "id": row.get("anomaly_id") or row.get("type"),
+                        "label": row.get("description") or row.get("type"),
+                        "next_level": "model",
+                        "drilldown_model": "/drilldown?level=model",
+                        "drilldown_application": "/drilldown?level=application",
+                        "drilldown_user": "/drilldown?level=user",
+                        "drilldown_invocation": "/drilldown?level=invocation",
+                    }
+                )
             return self._envelope(
                 view="anomalies",
                 title="Cost Anomalies",
                 filters=filters,
                 pagination=pagination,
-                rows=demo_data.demo_table_rows("anomalies"),
+                rows=rows,
                 kpis=[CostAmount(amount_usd=4400.0, basis="actual", label="Anomaly-linked actual spend")],
-                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                notes=[
+                    "SYNTHETIC DEMO DATA — not from your AWS account",
+                    "Drill from anomalies into models, applications, users, or invocations when telemetry permits.",
+                ],
                 demo=True,
             )
         snapshot = self._latest_finops()
         if snapshot is None:
             return self._missing_view("anomalies", "Cost Anomalies", filters, pagination)
-        rows = [
-            {
-                "anomaly_id": a.anomaly_id,
-                "type": a.anomaly_type,
-                "severity": a.severity,
-                "actual_usd": a.amount_usd,
-                "description": a.message,
-                "cost_basis": "actual",
-            }
-            for a in snapshot.anomalies
-        ]
+        rows = []
+        for a in snapshot.anomalies:
+            next_level = "model"
+            message = (a.message or "").lower()
+            if "application" in message or "app" in (a.anomaly_type or "").lower():
+                next_level = "application"
+            elif "user" in message or "principal" in message:
+                next_level = "user"
+            rows.append(
+                {
+                    "anomaly_id": a.anomaly_id,
+                    "id": a.anomaly_id,
+                    "label": a.message,
+                    "type": a.anomaly_type,
+                    "severity": a.severity,
+                    "actual_usd": a.amount_usd,
+                    "description": a.message,
+                    "cost_basis": "actual",
+                    "next_level": next_level,
+                    "drilldown_model": "/drilldown?level=model",
+                    "drilldown_application": "/drilldown?level=application",
+                    "drilldown_user": "/drilldown?level=user",
+                    "drilldown_invocation": "/drilldown?level=invocation",
+                }
+            )
         return self._envelope(
             view="anomalies",
             title="Cost Anomalies",
@@ -1133,6 +1368,12 @@ class DashboardService:
                 )
             ],
             missing=MissingDataBanner(state=snapshot.state.value, message=snapshot.summary),
+            details={
+                "drilldown_levels": ["model", "application", "user", "invocation", "template"],
+            },
+            notes=[
+                "Click an anomaly row to drill into the suggested grain when telemetry permits.",
+            ],
         )
 
     def recommendations(
@@ -1158,43 +1399,60 @@ class DashboardService:
                 ],
                 demo=True,
             )
-        # Build context from available lens metrics (include latency for model/perf rules).
-        metrics: dict[str, float] = {}
-        for repo_cls in (
-            FinOpsRepository,
-            PromptAnalyticsRepository,
-            AgentOpsRepository,
-            RagAnalyticsRepository,
-            StorageOptimizationRepository,
-            LatencyRepository,
-        ):
-            repo = repo_cls(self.db_path)
-            repo.initialize()
-            summary = repo.latest_summary()
-            if summary and isinstance(summary.get("metrics"), dict):
-                for key, value in summary["metrics"].items():
-                    if isinstance(value, (int, float)):
-                        metrics[str(key)] = float(value)
+        metrics, labels = self._collect_cross_lens_metrics()
         engine = RecommendationEngineService(settings=self.config.recommendation_engine)
         report = engine.evaluate(
             build_context(
                 metrics=metrics,
+                labels=labels,
                 account_id=filters.account_id,
                 environment=filters.environment,
             )
         )
+        # Seed optimization outcome plans for tracked remediations (never auto-applied).
+        outcomes_repo = OptimizationOutcomesRepository(self.db_path)
+        outcomes_repo.initialize()
+        existing = {o.finding_id for o in outcomes_repo.list_outcomes(limit=500) if o.finding_id}
+        for finding in report.findings[:25]:
+            if finding.finding_id in existing:
+                continue
+            outcomes_repo.upsert(
+                plan_outcome_from_finding(
+                    finding_id=finding.finding_id,
+                    rule_id=finding.rule_id,
+                    title=finding.title,
+                    application=finding.affected_application,
+                    model_id=finding.affected_model,
+                    current_estimated_cost_usd=finding.current_estimated_cost_usd,
+                    projected_savings_usd_low=finding.projected_savings_usd_low,
+                    projected_savings_usd_high=finding.projected_savings_usd_high,
+                )
+            )
         rows = [
             {
                 "finding_id": f.finding_id,
                 "severity": f.severity.value,
                 "title": f.title,
                 "affected_resource": f.affected_resource,
+                "affected_application": f.affected_application,
+                "affected_model": f.affected_model,
+                "root_cause_hypothesis": f.root_cause_hypothesis,
+                "current_estimated_cost_usd": f.current_estimated_cost_usd,
                 "measurement_period": f.measurement_period,
                 "calculation_method": f.calculation_method,
                 "observed_evidence": f.observed_evidence,
                 "projected_savings_low": f.projected_savings_usd_low,
                 "projected_savings_high": f.projected_savings_usd_high,
+                "allocated_savings_usd": f.allocated_savings_usd,
                 "confidence": f.confidence.value,
+                "latency_impact": f.latency_impact,
+                "quality_risks": f.quality_risks,
+                "security_risks": f.security_risks,
+                "operational_risk": f.operational_risk.value,
+                "code_or_config_changes": f.code_or_config_changes,
+                "remediation_steps": f.remediation_steps,
+                "validation_plan": f.validation_plan,
+                "rollback_plan": f.rollback_plan,
                 "savings_guaranteed": False,
                 "unsupported_conclusion": f.unsupported_conclusion,
             }
@@ -1202,7 +1460,7 @@ class DashboardService:
         ]
         return self._envelope(
             view="recommendations",
-            title="Recommendations",
+            title="Developer Remediations",
             filters=filters,
             pagination=pagination,
             rows=rows,
@@ -1214,8 +1472,17 @@ class DashboardService:
                 )
             ],
             missing=MissingDataBanner(state=report.state.value, message=report.summary),
-            details={"ruleset_version": report.ruleset_version, "report_id": report.report_id},
-            notes=["Projected savings are conservative ranges only."],
+            details={
+                "ruleset_version": report.ruleset_version,
+                "report_id": report.report_id,
+                "optimization_tracking": "/optimization-tracking",
+            },
+            notes=[
+                "Projected savings are conservative ranges only.",
+                "Every finding includes evidence, application/model attribution when known, "
+                "root-cause hypothesis, code/config changes, latency impact, risks, and validation steps.",
+                "Remediations are never auto-applied; track realized savings under Optimization Tracking.",
+            ],
         )
 
     def simulator(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
@@ -1435,6 +1702,94 @@ class DashboardService:
             notes=["Missing lens snapshots are explicit — never treated as zero spend."],
         )
 
+    def optimization_tracking(
+        self, filters: GlobalFilters, pagination: PaginationParams
+    ) -> DashboardEnvelope:
+        if self.use_demo(filters):
+            rows = [
+                {
+                    "outcome_id": "demo-out-1",
+                    "title": "Trim oversized prompt template",
+                    "application": "claims-assistant",
+                    "model_id": "anthropic.claude-3-5-sonnet",
+                    "baseline_spend_usd": 1200.0,
+                    "post_spend_usd": 860.0,
+                    "projected_savings_high": 400.0,
+                    "realized_savings_usd": 340.0,
+                    "status": "measured",
+                    "savings_guaranteed": False,
+                }
+            ]
+            return self._envelope(
+                view="optimization_tracking",
+                title="Optimization Tracking",
+                filters=filters,
+                pagination=pagination,
+                rows=rows,
+                kpis=[
+                    CostAmount(
+                        amount_usd=340.0,
+                        basis="projected",
+                        label="Demo realized savings (synthetic)",
+                    )
+                ],
+                notes=["SYNTHETIC DEMO DATA — not from your AWS account"],
+                demo=True,
+            )
+        repo = OptimizationOutcomesRepository(self.db_path)
+        repo.initialize()
+        outcomes = repo.list_outcomes(limit=200)
+        metrics = repo.summary_metrics()
+        rows = [
+            {
+                "outcome_id": o.outcome_id,
+                "finding_id": o.finding_id,
+                "rule_id": o.rule_id,
+                "title": o.title,
+                "application": o.application,
+                "model_id": o.model_id,
+                "baseline_spend_usd": o.baseline_spend_usd,
+                "post_spend_usd": o.post_spend_usd,
+                "projected_savings_low": o.projected_savings_usd_low,
+                "projected_savings_high": o.projected_savings_usd_high,
+                "realized_savings_usd": o.realized_savings_usd,
+                "status": o.status.value,
+                "savings_guaranteed": False,
+            }
+            for o in outcomes
+        ]
+        return self._envelope(
+            view="optimization_tracking",
+            title="Optimization Tracking",
+            filters=filters,
+            pagination=pagination,
+            rows=rows,
+            kpis=[
+                CostAmount(
+                    amount_usd=metrics.get("realized_savings_usd_total"),
+                    basis="projected",
+                    label="Realized savings (measured windows only)",
+                ),
+                CostAmount(
+                    amount_usd=metrics.get("projected_savings_high_tracked"),
+                    basis="projected",
+                    label="Projected savings high (tracked plans)",
+                ),
+            ],
+            missing=MissingDataBanner(
+                state="MISSING" if not outcomes else ("AVAILABLE" if metrics.get("optimization_outcomes_measured") else "PARTIAL"),
+                message=(
+                    "No optimization outcomes yet. Open Recommendations to seed planned baselines."
+                    if not outcomes
+                    else "Capture baseline and post-change spend explicitly; remediations are never auto-applied."
+                ),
+            ),
+            notes=[
+                "Before/after tracking measures realized savings only from operator-captured spend windows.",
+                "Projected ranges are never treated as guaranteed savings.",
+            ],
+        )
+
     def drilldown(
         self,
         filters: GlobalFilters,
@@ -1444,14 +1799,20 @@ class DashboardService:
         parent_id: str | None = None,
     ) -> DashboardEnvelope:
         level = level.lower().strip()
-        if level not in {"month", "application", "agent", "invocation"}:
-            raise ValueError("level must be month, application, agent, or invocation")
+        allowed = {"month", "model", "application", "user", "agent", "invocation", "template"}
+        if level not in allowed:
+            raise ValueError(
+                "level must be month, model, application, user, agent, invocation, or template"
+            )
 
         if self.use_demo(filters):
             next_map = {
-                "month": "application",
-                "application": "agent",
+                "month": "model",
+                "model": "application",
+                "application": "user",
+                "user": "invocation",
                 "agent": "invocation",
+                "template": "invocation",
                 "invocation": None,
             }
             rows = [
@@ -1462,7 +1823,7 @@ class DashboardService:
                     "estimated_usd": 1150.0,
                     "cost_basis": "actual" if level != "invocation" else "estimated",
                     "next_level": next_map[level],
-                    "telemetry_available": level != "invocation" or True,
+                    "telemetry_available": True,
                 },
                 {
                     "id": f"demo-{level}-2",
@@ -1498,9 +1859,22 @@ class DashboardService:
                     "actual_usd": r.get("actual_usd"),
                     "estimated_usd": r.get("estimated_usd"),
                     "cost_basis": "actual",
-                    "next_level": "application",
+                    "next_level": "model",
                 }
                 for r in (overview.table.rows if overview.table else [])
+            ]
+        elif level == "model":
+            models = self.models(filters, pagination)
+            rows = [
+                {
+                    "id": r.get("model"),
+                    "label": r.get("model"),
+                    "actual_usd": r.get("actual_usd"),
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": r.get("cost_basis"),
+                    "next_level": "application",
+                }
+                for r in (models.table.rows if models.table else [])
             ]
         elif level == "application":
             apps = self.applications(filters, pagination)
@@ -1511,9 +1885,35 @@ class DashboardService:
                     "actual_usd": r.get("actual_usd"),
                     "estimated_usd": r.get("estimated_usd"),
                     "cost_basis": r.get("cost_basis"),
-                    "next_level": "agent",
+                    "next_level": "user",
                 }
                 for r in (apps.table.rows if apps.table else [])
+            ]
+        elif level == "user":
+            users = self.users(filters, pagination)
+            rows = [
+                {
+                    "id": r.get("user_fingerprint"),
+                    "label": r.get("user_fingerprint"),
+                    "actual_usd": None,
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": r.get("cost_basis"),
+                    "next_level": "invocation",
+                }
+                for r in (users.table.rows if users.table else [])
+            ]
+        elif level == "template":
+            prompts = self.prompts(filters, pagination)
+            rows = [
+                {
+                    "id": r.get("template_id") or r.get("finding_id"),
+                    "label": r.get("template_id") or r.get("title") or r.get("finding_id"),
+                    "actual_usd": None,
+                    "estimated_usd": r.get("estimated_usd"),
+                    "cost_basis": r.get("cost_basis") or "estimated",
+                    "next_level": "invocation",
+                }
+                for r in (prompts.table.rows if prompts.table else [])
             ]
         elif level == "agent":
             agents = self.agents(filters, pagination)
@@ -1591,6 +1991,7 @@ class DashboardService:
             "storage": self.storage,
             "anomalies": self.anomalies,
             "recommendations": self.recommendations,
+            "optimization_tracking": self.optimization_tracking,
             "simulator": self.simulator,
             "graph": self.graph,
             "coverage": self.coverage,

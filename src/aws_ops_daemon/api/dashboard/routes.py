@@ -241,6 +241,14 @@ def create_dashboard_router(container: ApplicationContainer) -> APIRouter:
         filters, pagination = query
         return run_view("recommendations", user, filters, pagination)
 
+    @router.get("/dashboard/optimization-tracking", response_model=DashboardEnvelope)
+    def optimization_tracking(
+        user: AuthUser = Depends(get_user),
+        query: tuple[GlobalFilters, PaginationParams] = Depends(resolve_query),
+    ) -> DashboardEnvelope:
+        filters, pagination = query
+        return run_view("optimization_tracking", user, filters, pagination)
+
     @router.get("/dashboard/simulator", response_model=DashboardEnvelope)
     def simulator(
         user: AuthUser = Depends(get_user),
