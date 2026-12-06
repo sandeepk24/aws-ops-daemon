@@ -144,10 +144,33 @@ class StorageRecommendation(BaseModel):
     title: str
     summary: str
     severity: str
+    confidence: str = "medium"
+    projected_usd_savings_low: float | None = None
+    projected_usd_savings_high: float | None = None
+    projected_gb_savings_low: float | None = None
+    projected_gb_savings_high: float | None = None
+    savings_guaranteed: bool = False
     quality_risks: list[str] = Field(default_factory=list)
+    implementation_steps: list[str] = Field(default_factory=list)
     migration_requirements: list[str] = Field(default_factory=list)
     validation_steps: list[str] = Field(default_factory=list)
     dependency_checks: list[DependencyCheck] = Field(default_factory=list)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeBaseStorageAttribution(BaseModel):
+    """S3 + vector storage associated with a Knowledge Base (bytes; USD when verified)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    knowledge_base_id: str
+    associated_s3_bytes: float | None = None
+    associated_vector_bytes: float | None = None
+    associated_s3_buckets: list[str] = Field(default_factory=list)
+    vector_backend_ids: list[str] = Field(default_factory=list)
+    estimated_storage_usd: float | None = None
+    cost_status: MissingDataState = MissingDataState.MISSING
+    notes: str | None = None
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -175,8 +198,10 @@ class StorageOptimizationSnapshot(BaseModel):
     duplicate_groups: list[DuplicateCandidateGroup] = Field(default_factory=list)
     vector_backends: list[VectorBackendProfile] = Field(default_factory=list)
     overlaps: list[OverlapFinding] = Field(default_factory=list)
+    kb_storage_attributions: list[KnowledgeBaseStorageAttribution] = Field(default_factory=list)
     recommendations: list[StorageRecommendation] = Field(default_factory=list)
     coverage: StorageCoverageReport = Field(default_factory=StorageCoverageReport)
     metrics: dict[str, float] = Field(default_factory=dict)
+    labels: dict[str, str] = Field(default_factory=dict)
     summary: str = ""
     errors: list[str] = Field(default_factory=list)
