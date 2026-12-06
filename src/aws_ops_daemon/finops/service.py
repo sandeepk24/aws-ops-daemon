@@ -12,11 +12,18 @@ from aws_ops_daemon.config.models import AppConfig
 from aws_ops_daemon.finops.anomalies import detect_cost_anomalies
 from aws_ops_daemon.finops.api_catalog import validate_finops_api_catalog
 from aws_ops_daemon.finops.attribution import prevent_double_counting, sum_by_basis, sum_by_category
+from aws_ops_daemon.finops.dimensional_metrics import (
+    cost_per_invocation_metrics,
+    dimensional_label_report,
+    dimensional_spend_metrics,
+)
 from aws_ops_daemon.finops.forecasts import (
     build_forecasts_from_ce,
     cost_per_successful_request,
     historical_trend_metrics,
 )
+from aws_ops_daemon.finops.growth import cost_growth_decomposition
+from aws_ops_daemon.finops.model_tiers import model_spend_metrics, top_model_id
 from aws_ops_daemon.finops.models import (
     CostBasis,
     CostEvidenceSource,
@@ -141,6 +148,7 @@ class BedrockFinOpsService:
             for item in deduped
             if item.basis in {CostBasis.ACTUAL, CostBasis.ALLOCATED}
         )
+        estimate_total = sum(e.estimated_usd or 0.0 for e in estimates if e.estimated_usd is not None)
         metrics = {
             **{f"basis_{k}_usd": v for k, v in sum_by_basis(deduped).items()},
             **{
@@ -150,11 +158,16 @@ class BedrockFinOpsService:
                 ).items()
             },
             **historical_trend_metrics(deduped),
+            **cost_growth_decomposition(deduped),
+            **dimensional_spend_metrics(deduped),
+            **model_spend_metrics(deduped, self._config.finops),
+            **cost_per_invocation_metrics(deduped),
             **cost_per_successful_request(
                 actual_usd=actual_total,
                 successful_requests=successful_requests,
             ),
             "actual_total_usd": actual_total,
+            "estimated_invocation_total_usd": estimate_total,
             "estimate_rows": float(len(estimates)),
             "anomaly_count": float(len(anomalies)),
             "reconciliation_rows": float(len(reconciliations)),
@@ -164,6 +177,7 @@ class BedrockFinOpsService:
             "pricing_missing_rates": float(
                 sum(1 for rate in catalog.rates if rate.availability.value == "missing")
             ),
+            "pricing_catalog_version_len": float(len(catalog.catalog_version or "")),
         }
         # Category totals above may mix bases; also publish actual-only category split.
         for key, value in sum_by_category(deduped, basis=CostBasis.ACTUAL).items():
@@ -175,6 +189,21 @@ class BedrockFinOpsService:
         for key, value in sum_by_category(deduped, basis=CostBasis.ESTIMATED).items():
             metrics[f"estimated_category_{key}_usd"] = value
 
+        # Token component totals from verified invocation estimates (never invented).
+        for field, metric_key in (
+            ("input_cost_usd", "estimated_input_token_spend_usd"),
+            ("output_cost_usd", "estimated_output_token_spend_usd"),
+            ("cache_read_cost_usd", "estimated_cache_read_spend_usd"),
+            ("cache_write_cost_usd", "estimated_cache_write_spend_usd"),
+        ):
+            values = [
+                getattr(est, field)
+                for est in estimates
+                if getattr(est, field) is not None
+            ]
+            if values:
+                metrics[metric_key] = float(sum(values))
+
         state = _snapshot_state(deduped, errors, catalog.state)
         summary = (
             f"Bedrock FinOps snapshot with {len(deduped)} cost rows, "
@@ -183,6 +212,10 @@ class BedrockFinOpsService:
         )
         if errors:
             summary += f" Partial failures: {len(errors)}."
+
+        labels = dimensional_label_report(deduped)
+        labels["top_model_id"] = top_model_id(deduped)
+        labels["pricing_catalog_version"] = catalog.catalog_version
 
         snapshot = FinOpsSnapshot(
             snapshot_id=str(uuid.uuid4()),
@@ -196,7 +229,7 @@ class BedrockFinOpsService:
             forecasts=forecast_points,
             metrics={k: v for k, v in metrics.items() if v == v},  # drop NaN
             summary=summary,
-            dedup_report={**dedup_report, "errors": errors},
+            dedup_report={**dedup_report, "errors": errors, "labels": labels},
         )
         if persist:
             self._repository.save_snapshot(snapshot)
@@ -211,6 +244,7 @@ class BedrockFinOpsService:
         output_tokens: int,
         cache_read_tokens: int = 0,
         cache_write_tokens: int = 0,
+        inference_tier: str | None = None,
     ) -> InvocationCostEstimate:
         management = self._management_target()
         catalog = AwsPricingCatalogClient(
@@ -218,6 +252,11 @@ class BedrockFinOpsService:
             self._session_factory,
             management,
         ).fetch_catalog()
+        from aws_ops_daemon.finops.pricing.catalog import mark_stale_rates_missing
+
+        catalog = mark_stale_rates_missing(
+            catalog, max_age_hours=self._config.finops.pricing_max_age_hours
+        )
         return estimate_invocation_cost(
             catalog,
             model_id=model_id,
@@ -226,6 +265,7 @@ class BedrockFinOpsService:
             output_tokens=output_tokens,
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
+            inference_tier=inference_tier,
         )
 
     def _management_target(self) -> SessionTarget:
