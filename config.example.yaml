@@ -68,6 +68,21 @@ finops:
   expensive_model_share_pct_threshold: 40.0
   forecast_months: 1
   max_cost_explorer_requests_per_run: 40
+  pricing_max_age_hours: 168
+  premium_model_id_substrings:
+    - opus
+    - claude-3-opus
+    - claude-opus
+    - sonnet-4
+    - nova-pro
+    - nova-premier
+  standard_model_id_substrings:
+    - haiku
+    - lite
+    - instant
+    - nova-micro
+    - nova-lite
+    - titan-text-lite
   cur_athena:
     enabled: false
     cur_version: CUR_2_0

@@ -224,6 +224,27 @@ class FinOpsSettings(BaseModel):
     max_cost_explorer_requests_per_run: int = Field(default=40, ge=1, le=500)
     # Refuse to treat Price List rows older than this as fresh for estimates.
     pricing_max_age_hours: int = Field(default=24 * 7, ge=1, le=24 * 90)
+    # Substring matchers for premium vs standard model spend classification (not prices).
+    premium_model_id_substrings: list[str] = Field(
+        default_factory=lambda: [
+            "opus",
+            "claude-3-opus",
+            "claude-opus",
+            "sonnet-4",
+            "nova-pro",
+            "nova-premier",
+        ]
+    )
+    standard_model_id_substrings: list[str] = Field(
+        default_factory=lambda: [
+            "haiku",
+            "lite",
+            "instant",
+            "nova-micro",
+            "nova-lite",
+            "titan-text-lite",
+        ]
+    )
     cur_athena: CurAthenaSettings = Field(default_factory=CurAthenaSettings)
 
 
