@@ -75,12 +75,13 @@ Implemented in the `rag` package: Knowledge Base discovery, passive retrieval an
 Implemented in `recommendations/engine` with versioned YAML rulesets (`recommendations/rulesets/v1/default.yaml`):
 
 - Twelve anti-pattern rules (prompt tokens, outputs, prefixes, cache, model selection, agent iterations, tool repeats, RAG context, retries, ingestion churn, vector DB size, storage inefficiencies)
-- Rich findings: ID, severity, account/environment/resource, evidence, period, root-cause hypothesis, estimated cost, projected savings range, confidence, effort, quality/security risks, remediation, validation, rollback
+- Developer-ready findings: ID, severity, account/environment/resource, **affected application/model**, observed evidence, period, root-cause hypothesis, current estimated cost, projected savings range, confidence, effort, **latency impact**, quality/security risks, remediation steps, **code/config changes**, validation, rollback
 - Exclusivity groups + conservative factor prevent overlapping findings from double-counting savings
 - What-if simulator for model substitution, input/output token reduction, prompt caching, reduced agent invocations, and RAG context reduction
 - Ranked by allocated financial impact, confidence, implementation effort, and operational risk
-- Never claims guaranteed savings; never auto-applies remediations
-- CLI: `recommend`; API: `GET /recommendations/ruleset`, `POST /recommendations/evaluate`
+- `recommendations/outcomes.py`: before/after optimization tracking (planned → baseline → measured); realized savings only from operator-captured spend windows
+- Never claims guaranteed savings; never auto-applies remediations; never mutates AWS resources
+- CLI: `recommend`; API: `GET /recommendations/ruleset`, `POST /recommendations/evaluate`; dashboard: `/dashboard/recommendations`, `/dashboard/optimization-tracking`
 
 ### Latency Analysis
 
@@ -114,7 +115,11 @@ See `packages/bedrock_telemetry/README.md` and `examples/`.
 
 ## Dashboard API and UI
 
-FastAPI mounts `/api/v1/*` dashboard routes (auth, filters, fourteen lens views, cost drill-down, exports). The React TypeScript frontend consumes these APIs only — no hardcoded lens metrics. `api.demo_mode` / `demo=true` returns separately labeled synthetic payloads. Bearer tokens come from `AWS_OPS_DAEMON_API_TOKENS` (never YAML). Prompt analytics is role-gated.
+FastAPI mounts `/api/v1/*` dashboard routes (auth, filters, Bedrock-primary and secondary lens views, cost drill-down, optimization tracking, exports). The React TypeScript frontend lands on **Bedrock Cost Overview** by default; AgentCore, S3/vector, simulator, graph, and coverage sit under secondary navigation. Cross-lens metrics merge feeds overview KPIs (total Bedrock spend, token spend, cache hit rate, latency P95, RAG spend, anomaly counts, allocated optimization opportunities). Drill-down levels: month, model, application, user, template, agent, invocation. The UI consumes these APIs only — no hardcoded lens metrics. `api.demo_mode` / `demo=true` returns separately labeled synthetic payloads. Bearer tokens come from `AWS_OPS_DAEMON_API_TOKENS` (never YAML). Prompt analytics is role-gated.
+
+### SQLite persistence
+
+Lens snapshots and optimization outcomes persist in SQLite (not DuckDB). Connections enable WAL, `busy_timeout`, `synchronous=NORMAL`, and `wal_autocheckpoint`. Writers prefer `write_transaction` (short `BEGIN IMMEDIATE`) and `executemany_batched` for bulk inserts. Ops single-writer locks remain the concurrency control for collection/publish cycles.
 
 ## Data Boundaries
 

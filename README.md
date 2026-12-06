@@ -1,14 +1,15 @@
 # aws-ops-daemon
 
-`aws-ops-daemon` is a production-oriented scaffold for an AWS AI Lens platform focused on:
+`aws-ops-daemon` is a production-oriented scaffold for an AWS AI Lens platform with **Amazon Bedrock as the primary focus**:
 
-- Bedrock FinOps
-- AgentOps
-- Prompt analytics
-- RAG optimization
-- Latency analysis
+- Bedrock FinOps (default dashboard landing)
+- Prompt / invocation analytics (tokens, components, cache, expensive templates/users/apps)
+- Model latency percentiles
+- Knowledge Base / RAG expenditure
+- Developer-ready remediations and before/after optimization tracking
+- Secondary lenses: AgentCore / agents, S3 & vector storage, dependency graph, coverage
 
-Inventory discovery, Bedrock FinOps, AgentOps, latency analysis, prompt/invocation-log analytics, Knowledge Base / RAG analytics, and AI storage optimization are implemented (read-only). A deterministic YAML recommendation engine ranks projected savings with anti-double-counting and a what-if simulator (never auto-applies remediations). A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. LLM invocation stays disabled by default.
+Inventory discovery, Bedrock FinOps, AgentOps, latency analysis, prompt/invocation-log analytics, Knowledge Base / RAG analytics, and AI storage optimization are implemented (read-only). A deterministic YAML recommendation engine emits developer-ready remediations (evidence, application/model, root cause, spend, savings range, code/config changes, latency impact, confidence, risks, validation) with anti-double-counting and a what-if simulator (never auto-applies remediations). Before/after optimization outcomes measure realized savings from operator-captured windows only. A reusable application-side `bedrock-telemetry` SDK lives in `packages/bedrock_telemetry`. LLM invocation stays disabled by default.
 
 ## Principles
 
@@ -91,6 +92,10 @@ It builds a dependency graph with **confirmed** vs **inferred** edges and stores
 - RAG analytics never starts ingestion or RetrieveAndGenerate; evaluation Retrieve is opt-in and budget-limited.
 - Storage optimization prefers S3 Inventory/Storage Lens, never deletes AWS resources, and never downloads source documents unless explicitly authorized.
 - The recommendation engine never claims guaranteed savings, never auto-applies remediations, and allocates overlapping findings through exclusivity-group budgets.
+- Optimization tracking stores planned baselines and measured post-change spend; realized savings are never invented.
+- The Bedrock-first dashboard lands on cost overview KPIs (spend, trends, models, apps, users, prompts, tokens, cache, latency, RAG, anomalies, opportunities) with AgentCore/S3/vector under secondary navigation.
+- Anomaly and cost drill-down support month → model → application → user → invocation (plus template/agent) when telemetry permits.
+- SQLite uses WAL mode, busy timeouts, short write transactions, batched inserts, and ops single-writer locks — not DuckDB.
 - The dashboard API labels actual vs estimated vs projected vs missing costs, supports CSV/JSON/Markdown exports, and keeps synthetic demo mode separate from live snapshots.
 
 ## Application telemetry SDK

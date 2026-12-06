@@ -6,6 +6,7 @@ app:
   allow_llm_invocations: false
 
 storage:
+  # SQLite (WAL) — not DuckDB. Prefer short write transactions and batched inserts.
   sqlite_path: ./data/aws_ops_daemon.sqlite3
 
 aws:
@@ -264,8 +265,11 @@ recommendation_engine:
   conservative_factor: 0.7
   default_environment: unspecified
   prevent_double_counting: true
+  # Hard-forbidden: remediations are never auto-applied; savings are never guaranteed.
   auto_apply_remediations: false
   claim_guaranteed_savings: false
+  # Findings include code/config change hints, latency impact, risks, and validation steps.
+  # Open /dashboard/recommendations then /dashboard/optimization-tracking to seed and measure outcomes.
 
 api:
   host: 127.0.0.1
@@ -273,6 +277,7 @@ api:
   # When true, require Bearer tokens from AWS_OPS_DAEMON_API_TOKENS env (never put tokens in YAML).
   auth_enabled: false
   # When true, dashboard APIs return clearly labeled SYNTHETIC DEMO data instead of snapshots.
+  # Live mode lands on Bedrock Cost Overview; AgentCore/S3/vector remain under secondary nav.
   demo_mode: false
   cors_origins:
     - http://127.0.0.1:5173
