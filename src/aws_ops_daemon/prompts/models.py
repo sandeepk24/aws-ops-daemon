@@ -43,6 +43,41 @@ class UntrustedContentPolicy(StrEnum):
     RAW_ALLOWED = "raw_allowed"  # only when persist_raw_content=true
 
 
+class TokenCountBasis(StrEnum):
+    """Whether a token count was reported by AWS usage or estimated locally."""
+
+    MEASURED = "measured"  # from invocation usage / CloudWatch log token counts
+    ESTIMATED = "estimated"  # derived (e.g. char-share allocation)
+    MIXED = "mixed"  # both measured totals and estimated components
+    MISSING = "missing"
+
+
+class ContextComponentTokens(BaseModel):
+    """Input-context token decomposition for one invocation.
+
+    ``*_tokens`` component fields are *estimated* by allocating measured
+    ``input_tokens`` across character-share proxies. They are never claimed to
+    be AWS-reported component meters unless ``basis`` says otherwise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    measured_input_tokens: int | None = None
+    measured_output_tokens: int | None = None
+    measured_cache_read_tokens: int | None = None
+    measured_cache_write_tokens: int | None = None
+    estimated_system_tokens: int | None = None
+    estimated_user_tokens: int | None = None
+    estimated_history_tokens: int | None = None
+    estimated_rag_tokens: int | None = None
+    estimated_tool_definition_tokens: int | None = None
+    estimated_tool_result_tokens: int | None = None
+    estimated_other_tokens: int | None = None
+    basis: TokenCountBasis = TokenCountBasis.MISSING
+    allocation_method: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
 class NormalizedInvocationRecord(BaseModel):
     """Normalized invocation-log record with raw content stripped by default.
 
@@ -55,6 +90,8 @@ class NormalizedInvocationRecord(BaseModel):
 
     record_id: str
     request_id: str | None = None
+    session_id: str | None = None
+    prompt_template_id: str | None = None
     model_id: str | None = None
     operation: InvocationOperation = InvocationOperation.UNKNOWN
     timestamp: datetime
@@ -69,6 +106,9 @@ class NormalizedInvocationRecord(BaseModel):
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    input_token_basis: TokenCountBasis = TokenCountBasis.MISSING
+    output_token_basis: TokenCountBasis = TokenCountBasis.MISSING
+    context_components: ContextComponentTokens | None = None
     latency_ms: float | None = None
     system_prompt_chars: int | None = None
     history_message_count: int | None = None
@@ -84,6 +124,10 @@ class NormalizedInvocationRecord(BaseModel):
     full_request_fingerprint: str | None = None
     estimated_usd: float | None = None
     estimated_usd_status: MissingDataState = MissingDataState.MISSING
+    estimated_input_cost_usd: float | None = None
+    estimated_output_cost_usd: float | None = None
+    estimated_cache_read_cost_usd: float | None = None
+    estimated_cache_write_cost_usd: float | None = None
     source_kind: LogSourceKind
     source_location: str | None = None
     schema_adapter: str | None = None
@@ -110,6 +154,7 @@ class ExpensivePromptFinding(BaseModel):
     finding_id: str
     prompt_template_fingerprint: str | None = None
     prompt_fingerprint: str | None = None
+    prompt_template_id: str | None = None
     model_id: str | None = None
     application: str | None = None
     invocation_count: int
@@ -117,6 +162,9 @@ class ExpensivePromptFinding(BaseModel):
     total_output_tokens: int = 0
     total_estimated_usd: float | None = None
     avg_latency_ms: float | None = None
+    estimated_reducible_tokens: int | None = None
+    estimated_token_savings_low: int | None = None
+    estimated_token_savings_high: int | None = None
     rank_basis: str
     evidence: dict[str, Any] = Field(default_factory=dict)
 
@@ -125,14 +173,50 @@ class SpenderAttribution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     grain_key: str
-    subject_kind: str  # principal_fingerprint | application
+    subject_kind: str  # principal_fingerprint | application | session
     subject: str
     principal_kind: PrincipalKind | None = None
     invocation_count: int
     total_estimated_usd: float | None = None
     total_tokens: int = 0
+    avg_model_calls_per_session: float | None = None
     identity_inference: str
     evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromptCorrelationFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    finding_id: str
+    driver: str
+    outcome: str
+    method: str = "pearson"
+    coefficient: float | None = None
+    sample_size: int = 0
+    interpretation: str
+    status: MissingDataState = MissingDataState.MISSING
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromptOptimizationRecommendation(BaseModel):
+    """Deterministic prompt optimization suggestion (never LLM-authored)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recommendation_id: str
+    category: str
+    title: str
+    subject: str
+    application: str | None = None
+    model_id: str | None = None
+    estimated_token_savings_low: int | None = None
+    estimated_token_savings_high: int | None = None
+    estimated_usd_savings_low: float | None = None
+    estimated_usd_savings_high: float | None = None
+    savings_guaranteed: bool = False
+    confidence: str = "medium"
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    remediation_steps: list[str] = Field(default_factory=list)
 
 
 class GrowthFinding(BaseModel):
@@ -213,11 +297,18 @@ class PromptAnalyticsSnapshot(BaseModel):
     records: list[NormalizedInvocationRecord] = Field(default_factory=list)
     expensive_prompts: list[ExpensivePromptFinding] = Field(default_factory=list)
     top_spenders: list[SpenderAttribution] = Field(default_factory=list)
+    expensive_users: list[SpenderAttribution] = Field(default_factory=list)
+    expensive_applications: list[SpenderAttribution] = Field(default_factory=list)
     growth_findings: list[GrowthFinding] = Field(default_factory=list)
     duplicates: list[DuplicatePromptFinding] = Field(default_factory=list)
     context_bloat: list[ContextBloatFinding] = Field(default_factory=list)
+    correlations: list[PromptCorrelationFinding] = Field(default_factory=list)
+    optimization_recommendations: list[PromptOptimizationRecommendation] = Field(
+        default_factory=list
+    )
     distributions: list[DistributionSummary] = Field(default_factory=list)
     coverage: CoverageReport = Field(default_factory=CoverageReport)
     metrics: dict[str, float] = Field(default_factory=dict)
+    labels: dict[str, str] = Field(default_factory=dict)
     summary: str = ""
     errors: list[str] = Field(default_factory=list)

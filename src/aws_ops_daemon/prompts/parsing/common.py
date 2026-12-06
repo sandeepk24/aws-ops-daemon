@@ -103,18 +103,29 @@ def model_family(model_id: str | None) -> str:
 
 
 def count_tool_definitions(payload: dict[str, Any]) -> int:
+    return len(_tool_definition_list(payload))
+
+
+def estimate_tool_definition_chars(payload: dict[str, Any]) -> int:
+    """Character proxy for tool schemas without retaining the schema body."""
+    tools = _tool_definition_list(payload)
+    if not tools:
+        return 0
+    return len(json.dumps(tools, default=str))
+
+
+def _tool_definition_list(payload: dict[str, Any]) -> list[Any]:
     tool_config = payload.get("toolConfig") or payload.get("tools") or {}
     if isinstance(tool_config, list):
-        return len(tool_config)
+        return tool_config
     if isinstance(tool_config, dict):
         tools = tool_config.get("tools") or tool_config.get("toolSpec") or []
         if isinstance(tools, list):
-            return len(tools)
-    # Anthropic native tools
+            return tools
     tools = payload.get("tools")
     if isinstance(tools, list):
-        return len(tools)
-    return 0
+        return tools
+    return []
 
 
 def estimate_tool_result_chars(messages: Any) -> int:

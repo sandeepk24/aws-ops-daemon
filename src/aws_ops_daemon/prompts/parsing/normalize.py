@@ -8,10 +8,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from aws_ops_daemon.config.models import PromptAnalyticsSettings
+from aws_ops_daemon.prompts.context_decompose import decompose_input_context_tokens
 from aws_ops_daemon.prompts.fingerprint import HmacFingerprinter
 from aws_ops_daemon.prompts.models import (
     LogSourceKind,
     NormalizedInvocationRecord,
+    TokenCountBasis,
     UntrustedContentPolicy,
 )
 from aws_ops_daemon.prompts.parsing.adapters import adapt_invocation_bodies
@@ -22,6 +24,15 @@ from aws_ops_daemon.schemas.common import MissingDataState
 
 LOGGER = logging.getLogger("aws_ops_daemon.prompts.parse")
 install_prompt_log_filter()
+
+_SESSION_META_KEYS = ("session_id", "SessionId", "sessionId", "x-session-id")
+_TEMPLATE_META_KEYS = (
+    "prompt_template_id",
+    "PromptTemplateId",
+    "promptTemplateId",
+    "template_id",
+    "x-prompt-template-id",
+)
 
 
 def parse_invocation_log_event(
@@ -37,7 +48,8 @@ def parse_invocation_log_event(
     """Parse one invocation-log record.
 
     Prompt bodies are treated as untrusted data and are not persisted unless
-    ``settings.persist_raw_content`` is explicitly enabled.
+    ``settings.persist_raw_content`` is explicitly enabled. Content inspection
+    for redacted previews requires ``settings.allow_content_inspection``.
     """
     raw = as_dict(raw_event) if not isinstance(raw_event, dict) else raw_event
     if not raw and isinstance(raw_event, str):
@@ -110,6 +122,8 @@ def parse_invocation_log_event(
         or request_metadata.get("application")
         or request_metadata.get("app")
     )
+    session_id = _metadata_first(request_metadata, _SESSION_META_KEYS)
+    prompt_template_id = _metadata_first(request_metadata, _TEMPLATE_META_KEYS)
 
     latency_ms = first_int(
         raw.get("latency"),
@@ -117,10 +131,7 @@ def parse_invocation_log_event(
         output_section.get("latencyMs"),
         as_dict(raw.get("inferenceMetrics")).get("latencyMs"),
     )
-    if latency_ms is not None:
-        latency_ms_f: float | None = float(latency_ms)
-    else:
-        latency_ms_f = None
+    latency_ms_f: float | None = float(latency_ms) if latency_ms is not None else None
 
     missing_fields: list[str] = []
     if not request_id:
@@ -136,11 +147,27 @@ def parse_invocation_log_event(
     if not application:
         missing_fields.append("application")
 
-    content_policy = (
-        UntrustedContentPolicy.RAW_ALLOWED
-        if settings.persist_raw_content
-        else UntrustedContentPolicy.FINGERPRINT_ONLY
+    input_token_basis = (
+        TokenCountBasis.MEASURED if extracted.input_tokens is not None else TokenCountBasis.MISSING
     )
+    output_token_basis = (
+        TokenCountBasis.MEASURED if extracted.output_tokens is not None else TokenCountBasis.MISSING
+    )
+    context_components = decompose_input_context_tokens(
+        measured_input_tokens=extracted.input_tokens,
+        measured_output_tokens=extracted.output_tokens,
+        measured_cache_read_tokens=extracted.cache_read_tokens,
+        measured_cache_write_tokens=extracted.cache_write_tokens,
+        system_prompt_chars=extracted.system_text.char_length or None,
+        user_prompt_chars=extracted.user_prompt_text.char_length or None,
+        history_chars=extracted.history_text.char_length or None,
+        rag_context_chars=extracted.rag_context_chars or None,
+        tool_definition_count=extracted.tool_definition_count or None,
+        tool_result_chars=extracted.tool_result_chars or None,
+        tool_definition_chars_proxy=extracted.tool_definition_chars or None,
+    )
+
+    content_policy = UntrustedContentPolicy.FINGERPRINT_ONLY
     redacted_preview = None
     raw_persisted = False
     if settings.persist_raw_content:
@@ -148,6 +175,11 @@ def parse_invocation_log_event(
         redacted_preview = redact_text(combined_prompt, max_chars=120)
         raw_persisted = True
         content_policy = UntrustedContentPolicy.REDACTED_ONLY
+    elif settings.allow_content_inspection and not combined_prompt.is_empty():
+        # Authorized inspection: ephemeral redacted preview only — never raw bodies.
+        redacted_preview = redact_text(combined_prompt, max_chars=120)
+        content_policy = UntrustedContentPolicy.REDACTED_ONLY
+        raw_persisted = False
     else:
         redacted_preview = None
 
@@ -155,6 +187,8 @@ def parse_invocation_log_event(
     return NormalizedInvocationRecord(
         record_id=record_id,
         request_id=request_id,
+        session_id=session_id,
+        prompt_template_id=prompt_template_id,
         model_id=model_id,
         operation=operation,
         timestamp=timestamp,
@@ -170,6 +204,9 @@ def parse_invocation_log_event(
         output_tokens=extracted.output_tokens,
         cache_read_tokens=extracted.cache_read_tokens,
         cache_write_tokens=extracted.cache_write_tokens,
+        input_token_basis=input_token_basis,
+        output_token_basis=output_token_basis,
+        context_components=context_components,
         latency_ms=latency_ms_f,
         system_prompt_chars=extracted.system_text.char_length or None,
         history_message_count=extracted.history_message_count or None,
@@ -239,6 +276,14 @@ def _extract_request_metadata(raw: dict[str, Any]) -> dict[str, str]:
                 continue
             metadata[str(meta_key)] = str(meta_value)[:256]
     return metadata
+
+
+def _metadata_first(metadata: dict[str, str], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = metadata.get(key)
+        if value:
+            return value
+    return None
 
 
 def _coerce_str(value: Any) -> str | None:

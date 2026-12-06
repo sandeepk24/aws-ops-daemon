@@ -10,6 +10,7 @@ from aws_ops_daemon.prompts.parsing.common import (
     as_list,
     count_tool_definitions,
     estimate_rag_context_chars,
+    estimate_tool_definition_chars,
     estimate_tool_result_chars,
     extract_system_text,
     first_int,
@@ -29,6 +30,7 @@ class ExtractedPromptStructure:
     user_prompt_text: UntrustedText = field(default_factory=lambda: UntrustedText(""))
     output_text: UntrustedText = field(default_factory=lambda: UntrustedText(""))
     tool_definition_count: int = 0
+    tool_definition_chars: int = 0
     tool_result_chars: int = 0
     rag_context_chars: int = 0
     input_tokens: int | None = None
@@ -136,6 +138,7 @@ def _adapt_converse(
         user_prompt_text=user_prompt,
         output_text=output_text,
         tool_definition_count=count_tool_definitions(input_dict),
+        tool_definition_chars=estimate_tool_definition_chars(input_dict),
         tool_result_chars=estimate_tool_result_chars(messages),
         rag_context_chars=estimate_rag_context_chars(messages, system),
         input_tokens=first_int(usage.get("inputTokens"), usage.get("inputTokenCount")),
@@ -171,6 +174,7 @@ def _adapt_anthropic_invoke(
         user_prompt_text=user_prompt,
         output_text=output_text,
         tool_definition_count=count_tool_definitions(input_dict),
+        tool_definition_chars=estimate_tool_definition_chars(input_dict),
         tool_result_chars=estimate_tool_result_chars(messages),
         rag_context_chars=estimate_rag_context_chars(messages, system),
         input_tokens=first_int(usage.get("input_tokens")),
@@ -271,6 +275,7 @@ def _adapt_generic_invoke(
         history_message_count=1 if not prompt.is_empty() else 0,
         output_text=output_text,
         tool_definition_count=count_tool_definitions(input_dict),
+        tool_definition_chars=estimate_tool_definition_chars(input_dict),
         warnings=["generic_invoke_adapter"],
     )
 
