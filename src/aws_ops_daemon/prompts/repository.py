@@ -72,12 +72,6 @@ class PromptAnalyticsRepository:
                     raw_content_persisted INTEGER NOT NULL DEFAULT 0,
                     FOREIGN KEY(snapshot_id) REFERENCES prompt_snapshots(snapshot_id)
                 );
-                CREATE INDEX IF NOT EXISTS idx_prompt_records_template
-                    ON prompt_invocation_records(prompt_template_fingerprint);
-                CREATE INDEX IF NOT EXISTS idx_prompt_records_prefix
-                    ON prompt_invocation_records(prompt_prefix_fingerprint);
-                CREATE INDEX IF NOT EXISTS idx_prompt_records_principal
-                    ON prompt_invocation_records(principal_fingerprint);
 
                 CREATE TABLE IF NOT EXISTS prompt_watermarks (
                     account_id TEXT NOT NULL,
@@ -88,6 +82,52 @@ class PromptAnalyticsRepository:
                 );
                 """
             )
+            # Migrate additive columns before creating indexes that depend on them.
+            self._ensure_columns(
+                connection,
+                "prompt_invocation_records",
+                {
+                    "session_id": "TEXT",
+                    "prompt_template_id": "TEXT",
+                    "input_token_basis": "TEXT",
+                    "output_token_basis": "TEXT",
+                    "context_components_json": "TEXT",
+                    "estimated_input_cost_usd": "REAL",
+                    "estimated_output_cost_usd": "REAL",
+                    "estimated_cache_read_cost_usd": "REAL",
+                    "estimated_cache_write_cost_usd": "REAL",
+                },
+            )
+            connection.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_template
+                    ON prompt_invocation_records(prompt_template_fingerprint);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_prefix
+                    ON prompt_invocation_records(prompt_prefix_fingerprint);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_principal
+                    ON prompt_invocation_records(principal_fingerprint);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_session
+                    ON prompt_invocation_records(session_id);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_template_id
+                    ON prompt_invocation_records(prompt_template_id);
+                CREATE INDEX IF NOT EXISTS idx_prompt_records_application
+                    ON prompt_invocation_records(application);
+                """
+            )
+
+    @staticmethod
+    def _ensure_columns(
+        connection: sqlite3.Connection,
+        table: str,
+        columns: dict[str, str],
+    ) -> None:
+        existing = {
+            row[1]
+            for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for name, col_type in columns.items():
+            if name not in existing:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {col_type}")
 
     def save_snapshot(self, snapshot: PromptAnalyticsSnapshot) -> None:
         # Safety: drop raw-persisted rows that lack a redacted preview (no-op filter was a bug).
@@ -129,22 +169,29 @@ class PromptAnalyticsRepository:
         connection.execute(
             """
             INSERT OR REPLACE INTO prompt_invocation_records (
-                record_id, snapshot_id, request_id, model_id, operation, timestamp,
+                record_id, snapshot_id, request_id, session_id, prompt_template_id,
+                model_id, operation, timestamp,
                 account_id, region, principal_fingerprint, principal_kind, application,
-                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, latency_ms,
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                input_token_basis, output_token_basis, context_components_json, latency_ms,
                 system_prompt_chars, history_message_count, history_chars, user_prompt_chars,
                 output_chars, tool_definition_count, tool_result_chars, rag_context_chars,
                 prompt_fingerprint, prompt_prefix_fingerprint, prompt_template_fingerprint,
-                full_request_fingerprint, estimated_usd, source_kind, source_location,
+                full_request_fingerprint, estimated_usd,
+                estimated_input_cost_usd, estimated_output_cost_usd,
+                estimated_cache_read_cost_usd, estimated_cache_write_cost_usd,
+                source_kind, source_location,
                 schema_adapter, content_policy, redacted_preview, raw_content_persisted
             ) VALUES (
-                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
             )
             """,
             (
                 record.record_id,
                 snapshot_id,
                 record.request_id,
+                record.session_id,
+                record.prompt_template_id,
                 record.model_id,
                 record.operation.value,
                 record.timestamp.isoformat(),
@@ -157,6 +204,13 @@ class PromptAnalyticsRepository:
                 record.output_tokens,
                 record.cache_read_tokens,
                 record.cache_write_tokens,
+                record.input_token_basis.value,
+                record.output_token_basis.value,
+                (
+                    record.context_components.model_dump_json()
+                    if record.context_components is not None
+                    else None
+                ),
                 record.latency_ms,
                 record.system_prompt_chars,
                 record.history_message_count,
@@ -171,6 +225,10 @@ class PromptAnalyticsRepository:
                 record.prompt_template_fingerprint,
                 record.full_request_fingerprint,
                 record.estimated_usd,
+                record.estimated_input_cost_usd,
+                record.estimated_output_cost_usd,
+                record.estimated_cache_read_cost_usd,
+                record.estimated_cache_write_cost_usd,
                 record.source_kind.value,
                 record.source_location,
                 record.schema_adapter,

@@ -157,9 +157,13 @@ prompts:
   filter_log_events_page_size: 1000
   incremental: true
   persist_raw_content: false
+  # Metadata-only by default. Redacted previews require explicit authorization.
+  allow_content_inspection: false
   hmac_key_env_var: AWS_OPS_DAEMON_PROMPT_HMAC_KEY
   fingerprint_prefix_chars: 512
   expensive_prompt_top_n: 25
+  expensive_user_top_n: 25
+  expensive_application_top_n: 25
   duplicate_similarity_min_count: 2
   excessive_output_tokens_threshold: 4000
   excessive_tool_definitions_threshold: 20
@@ -167,6 +171,9 @@ prompts:
   large_rag_context_chars_threshold: 40000
   system_prompt_growth_chars_threshold: 8000
   history_message_count_threshold: 40
+  excessive_model_calls_per_session_threshold: 8
+  abnormal_user_token_multiplier: 3.0
+  attach_pricing_estimates: true
 
 rag:
   discover_knowledge_bases: true

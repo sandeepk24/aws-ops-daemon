@@ -104,4 +104,33 @@ class PromptAnalyticsRecommendationRule(RecommendationRule):
                 )
             )
 
+        expensive_apps = result.metrics.get("expensive_application_findings", 0.0)
+        if expensive_apps > 0:
+            recommendations.append(
+                Recommendation(
+                    lens=self.lens,
+                    title="High-spend applications ranked from invocation logs",
+                    summary=(
+                        f"{int(expensive_apps)} application(s) rank highly by estimated spend or "
+                        "token proxy. Review templates and session amplification."
+                    ),
+                    severity=RecommendationSeverity.MEDIUM,
+                )
+            )
+
+        optimizations = result.metrics.get("optimization_recommendations", 0.0)
+        if optimizations > 0:
+            savings = result.metrics.get("projected_token_savings_high", 0.0)
+            recommendations.append(
+                Recommendation(
+                    lens=self.lens,
+                    title="Deterministic prompt optimization opportunities",
+                    summary=(
+                        f"{int(optimizations)} optimization recommendation(s) with projected high "
+                        f"token savings of ~{int(savings)} (not guaranteed; no LLM used)."
+                    ),
+                    severity=RecommendationSeverity.MEDIUM,
+                )
+            )
+
         return recommendations

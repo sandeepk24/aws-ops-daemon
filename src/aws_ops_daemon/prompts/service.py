@@ -9,9 +9,11 @@ from datetime import UTC, datetime
 from aws_ops_daemon.aws.guards import ensure_read_only
 from aws_ops_daemon.aws.session import AwsSessionFactory, SessionTarget
 from aws_ops_daemon.config.models import AppConfig
+from aws_ops_daemon.finops.pricing.catalog import PricingCatalog
 from aws_ops_daemon.inventory.concurrency import run_bounded
 from aws_ops_daemon.prompts.analytics import analyze_invocation_records
 from aws_ops_daemon.prompts.api_catalog import validate_prompts_api_catalog
+from aws_ops_daemon.prompts.costing import attach_invocation_cost_estimates
 from aws_ops_daemon.prompts.destinations import resolve_destinations
 from aws_ops_daemon.prompts.fingerprint import HmacFingerprinter
 from aws_ops_daemon.prompts.models import (
@@ -38,16 +40,19 @@ class PromptAnalyticsService:
         config: AppConfig,
         session_factory: AwsSessionFactory | None = None,
         repository: PromptAnalyticsRepository | None = None,
+        pricing_catalog: PricingCatalog | None = None,
     ) -> None:
         self._config = config
         self._session_factory = session_factory or AwsSessionFactory()
         self._repository = repository or PromptAnalyticsRepository(config.storage.sqlite_path)
+        self._pricing_catalog = pricing_catalog
 
     def analyze(
         self,
         *,
         persist: bool = True,
         synthetic_records: list[NormalizedInvocationRecord] | None = None,
+        pricing_catalog: PricingCatalog | None = None,
     ) -> PromptAnalyticsSnapshot:
         ensure_read_only(self._config)
         if not self._config.features.prompt_analytics:
@@ -166,6 +171,14 @@ class PromptAnalyticsService:
             coverage.denied_s3_destinations += budget.denied_s3_destinations
             coverage.notes.extend(budget.notes)
 
+        catalog = pricing_catalog if pricing_catalog is not None else self._pricing_catalog
+        if self._config.prompts.attach_pricing_estimates and catalog is not None:
+            records = attach_invocation_cost_estimates(
+                records,
+                catalog,
+                default_region=self._config.aws.default_region,
+            )
+
         analyzed = analyze_invocation_records(
             records, self._config.prompts, coverage_seed=coverage
         )
@@ -174,17 +187,35 @@ class PromptAnalyticsService:
 
         metrics = dict(analyzed.get("snapshot_metrics") or {})  # type: ignore[arg-type]
         metrics.setdefault("records_parsed", float(len(records)))
-        metrics.setdefault("persist_raw_content", 1.0 if self._config.prompts.persist_raw_content else 0.0)
+        metrics.setdefault(
+            "persist_raw_content", 1.0 if self._config.prompts.persist_raw_content else 0.0
+        )
 
         state = _snapshot_state(records, errors)
         summary = (
             f"Prompt analytics snapshot with {len(records)} invocation records, "
             f"{len(analyzed['expensive_prompts'])} expensive-prompt findings, "
-            f"{len(analyzed['duplicates'])} duplicate/prefix findings. "
-            "Raw prompts are not persisted by default."
+            f"{len(analyzed['expensive_users'])} expensive-user findings, "
+            f"{len(analyzed['expensive_applications'])} expensive-application findings, "
+            f"{len(analyzed['duplicates'])} duplicate/prefix findings, "
+            f"{len(analyzed['optimization_recommendations'])} optimization recommendations. "
+            "Raw prompts are not persisted by default. Analysis is deterministic (no LLM)."
         )
         if errors:
             summary += f" Partial failures: {len(errors)}."
+
+        labels = {
+            "analysis_mode": "metadata_default",
+            "content_inspection": (
+                "authorized_redacted"
+                if self._config.prompts.allow_content_inspection
+                else "disabled"
+            ),
+            "identity_policy": "no_shared_role_user_inference",
+            "pricing_estimates": (
+                "attached" if catalog is not None and self._config.prompts.attach_pricing_estimates else "skipped"
+            ),
+        }
 
         snapshot = PromptAnalyticsSnapshot(
             snapshot_id=str(uuid.uuid4()),
@@ -193,12 +224,17 @@ class PromptAnalyticsService:
             records=records,
             expensive_prompts=analyzed["expensive_prompts"],  # type: ignore[arg-type]
             top_spenders=analyzed["top_spenders"],  # type: ignore[arg-type]
+            expensive_users=analyzed["expensive_users"],  # type: ignore[arg-type]
+            expensive_applications=analyzed["expensive_applications"],  # type: ignore[arg-type]
             growth_findings=analyzed["growth_findings"],  # type: ignore[arg-type]
             duplicates=analyzed["duplicates"],  # type: ignore[arg-type]
             context_bloat=analyzed["context_bloat"],  # type: ignore[arg-type]
+            correlations=analyzed["correlations"],  # type: ignore[arg-type]
+            optimization_recommendations=analyzed["optimization_recommendations"],  # type: ignore[arg-type]
             distributions=analyzed["distributions"],  # type: ignore[arg-type]
             coverage=coverage_report,
             metrics=metrics,
+            labels=labels,
             summary=summary,
             errors=errors,
         )

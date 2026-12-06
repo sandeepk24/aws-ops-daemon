@@ -343,11 +343,17 @@ class PromptAnalyticsSettings(BaseModel):
     filter_log_events_page_size: int = Field(default=1000, ge=1, le=10000)
     incremental: bool = True
     persist_raw_content: bool = False
+    # Metadata-only analysis by default. When true, redacted previews may be
+    # produced during parse for authorized inspection — raw bodies are still
+    # never persisted unless persist_raw_content is also true.
+    allow_content_inspection: bool = False
     hmac_key_env_var: str = "AWS_OPS_DAEMON_PROMPT_HMAC_KEY"
     # When false (default), missing HMAC env var is a hard error — no predictable fallback.
     allow_insecure_hmac_fallback: bool = False
     fingerprint_prefix_chars: int = Field(default=512, ge=32, le=8192)
     expensive_prompt_top_n: int = Field(default=25, ge=1, le=500)
+    expensive_user_top_n: int = Field(default=25, ge=1, le=500)
+    expensive_application_top_n: int = Field(default=25, ge=1, le=500)
     duplicate_similarity_min_count: int = Field(default=2, ge=2, le=1000)
     excessive_output_tokens_threshold: int = Field(default=4000, ge=1)
     excessive_tool_definitions_threshold: int = Field(default=20, ge=1)
@@ -355,6 +361,9 @@ class PromptAnalyticsSettings(BaseModel):
     large_rag_context_chars_threshold: int = Field(default=40_000, ge=1)
     system_prompt_growth_chars_threshold: int = Field(default=8_000, ge=1)
     history_message_count_threshold: int = Field(default=40, ge=1)
+    excessive_model_calls_per_session_threshold: int = Field(default=8, ge=2, le=10_000)
+    abnormal_user_token_multiplier: float = Field(default=3.0, ge=1.5, le=100.0)
+    attach_pricing_estimates: bool = True
 
 
 class RagEvaluationSettings(BaseModel):

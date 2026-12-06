@@ -178,6 +178,45 @@ SELECT
 FROM prompt_invocation_records
 """.strip(),
     ),
+    PromptSqlQuery(
+        name="expensive_sessions",
+        description="Rank sessions by model-call amplification and token spend.",
+        sql="""
+SELECT
+  session_id,
+  COALESCE(application, 'unattributed-application') AS application,
+  COUNT(*) AS model_calls,
+  SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS total_tokens,
+  SUM(estimated_usd) AS total_estimated_usd
+FROM prompt_invocation_records
+WHERE session_id IS NOT NULL
+GROUP BY session_id, COALESCE(application, 'unattributed-application')
+ORDER BY model_calls DESC, total_tokens DESC
+LIMIT :top_n
+""".strip(),
+    ),
+    PromptSqlQuery(
+        name="expensive_prompt_template_ids",
+        description="Rank SDK prompt_template_id values by estimated spend or tokens.",
+        sql="""
+SELECT
+  prompt_template_id,
+  model_id,
+  application,
+  COUNT(*) AS invocation_count,
+  SUM(COALESCE(input_tokens, 0)) AS total_input_tokens,
+  SUM(COALESCE(output_tokens, 0)) AS total_output_tokens,
+  SUM(estimated_usd) AS total_estimated_usd
+FROM prompt_invocation_records
+WHERE prompt_template_id IS NOT NULL
+GROUP BY prompt_template_id, model_id, application
+ORDER BY
+  CASE WHEN SUM(estimated_usd) IS NULL THEN 1 ELSE 0 END,
+  SUM(estimated_usd) DESC,
+  SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) DESC
+LIMIT :top_n
+""".strip(),
+    ),
 )
 
 

@@ -511,15 +511,43 @@ class DashboardService:
                 message="No prompt analytics snapshots for user fingerprints.",
             )
         metrics = summary.get("metrics") if isinstance(summary.get("metrics"), dict) else {}
-        rows = [
-            {
-                "user_fingerprint": "see-prompt-snapshot",
-                "estimated_usd": float(metrics.get("records_parsed", 0.0)),
-                "invocations": float(metrics.get("records_parsed", 0.0)),
-                "cost_basis": "estimated",
-                "identity_note": "Drill into prompt analytics for fingerprint breakdowns; raw IAM users are never inferred from shared roles.",
-            }
-        ]
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        if snap is not None:
+            for spender in snap.expensive_users:
+                rows.append(
+                    {
+                        "row_kind": "expensive_user",
+                        "user_fingerprint": spender.subject,
+                        "principal_kind": (
+                            spender.principal_kind.value if spender.principal_kind else None
+                        ),
+                        "estimated_usd": spender.total_estimated_usd,
+                        "invocations": spender.invocation_count,
+                        "total_tokens": spender.total_tokens,
+                        "avg_model_calls_per_session": spender.avg_model_calls_per_session,
+                        "abnormal_consumption": bool(
+                            spender.evidence.get("abnormal_consumption")
+                        ),
+                        "identity_inference": spender.identity_inference,
+                        "cost_basis": "estimated",
+                    }
+                )
+        if not rows:
+            rows = [
+                {
+                    "user_fingerprint": "see-prompt-snapshot",
+                    "estimated_usd": float(metrics.get("estimated_spend_usd", 0.0) or 0.0)
+                    if metrics.get("estimated_spend_usd") is not None
+                    else None,
+                    "invocations": float(metrics.get("records_parsed", 0.0)),
+                    "cost_basis": "estimated",
+                    "identity_note": (
+                        "Drill into prompt analytics for fingerprint breakdowns; "
+                        "raw IAM users are never inferred from shared roles."
+                    ),
+                }
+            ]
         return self._envelope(
             view="users",
             title="User Analytics",
@@ -528,9 +556,11 @@ class DashboardService:
             rows=rows,
             kpis=[
                 CostAmount(
-                    amount_usd=None,
+                    amount_usd=float(metrics["expensive_user_findings"])
+                    if "expensive_user_findings" in metrics
+                    else None,
                     basis="estimated",
-                    label="Pseudonymous fingerprint spend (see prompts lens)",
+                    label="Expensive user fingerprint findings",
                 )
             ],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
@@ -565,13 +595,31 @@ class DashboardService:
                     {
                         "row_kind": "expensive_prompt",
                         "finding_id": finding.finding_id,
-                        "template_id": finding.prompt_template_fingerprint or finding.finding_id,
+                        "template_id": (
+                            finding.prompt_template_id
+                            or finding.prompt_template_fingerprint
+                            or finding.finding_id
+                        ),
                         "model_id": finding.model_id,
                         "application": finding.application,
                         "estimated_usd": finding.total_estimated_usd,
                         "input_tokens": finding.total_input_tokens,
                         "output_tokens": finding.total_output_tokens,
                         "invocation_count": finding.invocation_count,
+                        "estimated_token_savings_low": finding.estimated_token_savings_low,
+                        "estimated_token_savings_high": finding.estimated_token_savings_high,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for spender in snap.expensive_applications:
+                rows.append(
+                    {
+                        "row_kind": "expensive_application",
+                        "application": spender.subject,
+                        "estimated_usd": spender.total_estimated_usd,
+                        "invocation_count": spender.invocation_count,
+                        "total_tokens": spender.total_tokens,
+                        "avg_model_calls_per_session": spender.avg_model_calls_per_session,
                         "cost_basis": "estimated",
                     }
                 )
@@ -598,6 +646,36 @@ class DashboardService:
                         "value": finding.value,
                         "threshold": finding.threshold,
                         "cost_basis": "estimated",
+                    }
+                )
+            for corr in snap.correlations:
+                rows.append(
+                    {
+                        "row_kind": "correlation",
+                        "finding_id": corr.finding_id,
+                        "driver": corr.driver,
+                        "outcome": corr.outcome,
+                        "coefficient": corr.coefficient,
+                        "sample_size": corr.sample_size,
+                        "interpretation": corr.interpretation,
+                        "status": corr.status.value,
+                    }
+                )
+            for rec in snap.optimization_recommendations:
+                rows.append(
+                    {
+                        "row_kind": "optimization",
+                        "recommendation_id": rec.recommendation_id,
+                        "category": rec.category,
+                        "title": rec.title,
+                        "subject": rec.subject,
+                        "application": rec.application,
+                        "estimated_token_savings_low": rec.estimated_token_savings_low,
+                        "estimated_token_savings_high": rec.estimated_token_savings_high,
+                        "estimated_usd_savings_low": rec.estimated_usd_savings_low,
+                        "estimated_usd_savings_high": rec.estimated_usd_savings_high,
+                        "savings_guaranteed": False,
+                        "confidence": rec.confidence,
                     }
                 )
         if not rows:
@@ -633,6 +711,13 @@ class DashboardService:
                     basis="estimated",
                     label="Cache hit rate (0-1)",
                 ),
+                CostAmount(
+                    amount_usd=float(metrics["projected_token_savings_high"])
+                    if "projected_token_savings_high" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Projected token savings high (not guaranteed)",
+                ),
             ],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
             details={
@@ -640,8 +725,16 @@ class DashboardService:
                 "avg_input_tokens": metrics.get("avg_input_tokens"),
                 "cache_hit_rate": metrics.get("cache_hit_rate"),
                 "cache_eligible_input_tokens": metrics.get("cache_eligible_input_tokens"),
+                "distinct_sessions": metrics.get("distinct_sessions"),
+                "distinct_prompt_templates": metrics.get("distinct_prompt_templates"),
+                "optimization_recommendations": metrics.get("optimization_recommendations"),
+                "labels": snap.labels if snap is not None else {},
             },
-            notes=["Raw prompts are not returned by this API."],
+            notes=[
+                "Raw prompts are not returned by this API.",
+                "Component token shares are estimated from measured input tokens; savings are not guaranteed.",
+                "Individual users are never inferred from shared IAM roles.",
+            ],
         )
 
     def agents(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
