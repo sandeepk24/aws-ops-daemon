@@ -905,15 +905,62 @@ class DashboardService:
                 "rag", "Knowledge Base and RAG Analytics", filters, pagination
             )
         metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
-        rows = [
-            {
-                "knowledge_base_id": "aggregate",
-                "avg_context_tokens": metrics.get("avg_retrieved_context_tokens"),
-                "empty_rate": metrics.get("empty_retrieval_rate"),
-                "estimated_usd": metrics.get("estimated_rag_context_spend_usd"),
-                "cost_basis": "estimated",
-            }
-        ]
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        if snap is not None:
+            for attr in snap.kb_cost_attributions:
+                rows.append(
+                    {
+                        "row_kind": "kb_cost",
+                        "knowledge_base_id": attr.knowledge_base_id,
+                        "embedding_model_id": attr.embedding_model_id,
+                        "avg_context_tokens": attr.avg_rag_context_tokens,
+                        "retrieval_requests": attr.retrieval_requests,
+                        "embedding_units": attr.embedding_units,
+                        "estimated_usd": attr.total_attributed_estimated_usd
+                        or attr.rag_context_estimated_usd,
+                        "rag_context_usd": attr.rag_context_estimated_usd,
+                        "chunking_strategy": attr.chunking_strategy,
+                        "chunk_max_tokens": attr.chunk_max_tokens,
+                        "attribution_status": attr.attribution_status.value,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for driver in snap.spend_drivers:
+                rows.append(
+                    {
+                        "row_kind": "spend_driver",
+                        "knowledge_base_id": driver.knowledge_base_id,
+                        "driver": driver.driver,
+                        "contribution_share": driver.contribution_share,
+                        "confidence": driver.confidence,
+                        "summary": driver.summary,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for rec in snap.recommendations:
+                rows.append(
+                    {
+                        "row_kind": "recommendation",
+                        "recommendation_id": rec.recommendation_id,
+                        "category": rec.category,
+                        "title": rec.title,
+                        "confidence": rec.confidence,
+                        "projected_token_savings_high": rec.projected_token_savings_high,
+                        "projected_usd_savings_high": rec.projected_usd_savings_high,
+                        "savings_guaranteed": False,
+                    }
+                )
+        if not rows:
+            rows = [
+                {
+                    "knowledge_base_id": "aggregate",
+                    "avg_context_tokens": metrics.get("avg_retrieved_context_tokens"),
+                    "empty_rate": metrics.get("empty_retrieval_rate"),
+                    "estimated_usd": metrics.get("estimated_rag_context_spend_usd"),
+                    "cost_basis": "estimated",
+                }
+            ]
         return self._envelope(
             view="rag",
             title="Knowledge Base and RAG Analytics",
@@ -927,9 +974,27 @@ class DashboardService:
                     else None,
                     basis="actual",
                     label="Knowledge bases discovered",
-                )
+                ),
+                CostAmount(
+                    amount_usd=float(metrics["estimated_rag_context_spend_usd"])
+                    if "estimated_rag_context_spend_usd" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Estimated RAG context spend",
+                ),
             ],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
+            details={
+                "avg_retrieved_context_tokens": metrics.get("avg_retrieved_context_tokens"),
+                "avg_top_k": metrics.get("avg_top_k"),
+                "avg_retrieval_latency_ms": metrics.get("avg_retrieval_latency_ms"),
+                "spend_driver_findings": metrics.get("spend_driver_findings"),
+                "labels": snap.labels if snap is not None else {},
+            },
+            notes=[
+                "Never initiates ingestion, KB mutations, confidential downloads, or model invocations.",
+                "Projected savings are not guaranteed; embedding/storage USD stay MISSING without verified rates.",
+            ],
         )
 
     def storage(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:
@@ -950,15 +1015,50 @@ class DashboardService:
         if summary is None:
             return self._missing_view("storage", "S3 and Vector Storage", filters, pagination)
         metrics = summary["metrics"] if isinstance(summary["metrics"], dict) else {}
-        rows = [
-            {
-                "resource": "aggregate",
-                "storage_gb": metrics.get("total_storage_gb") or metrics.get("vector_storage_gb"),
-                "reclaimable_gb": metrics.get("reclaimable_storage_gb"),
-                "estimated_usd": metrics.get("estimated_reclaimable_storage_spend_usd"),
-                "cost_basis": "estimated",
-            }
-        ]
+        snap = repo.get_snapshot(str(summary["snapshot_id"]))
+        rows: list[dict[str, Any]] = []
+        if snap is not None:
+            for attr in snap.kb_storage_attributions:
+                rows.append(
+                    {
+                        "row_kind": "kb_storage",
+                        "resource": attr.knowledge_base_id,
+                        "knowledge_base_id": attr.knowledge_base_id,
+                        "storage_gb": (
+                            ((attr.associated_s3_bytes or 0) + (attr.associated_vector_bytes or 0))
+                            / (1024.0**3)
+                            if (attr.associated_s3_bytes or attr.associated_vector_bytes)
+                            else None
+                        ),
+                        "s3_bytes": attr.associated_s3_bytes,
+                        "vector_bytes": attr.associated_vector_bytes,
+                        "estimated_usd": attr.estimated_storage_usd,
+                        "cost_status": attr.cost_status.value,
+                        "cost_basis": "estimated",
+                    }
+                )
+            for finding in snap.overlaps:
+                rows.append(
+                    {
+                        "row_kind": "overlap",
+                        "resource": finding.finding_id,
+                        "knowledge_base_ids": finding.knowledge_base_ids,
+                        "shared_bucket": finding.shared_bucket,
+                        "shared_vector_backend_id": finding.shared_vector_backend_id,
+                        "summary": finding.summary,
+                        "confidence": finding.confidence,
+                    }
+                )
+        if not rows:
+            rows = [
+                {
+                    "resource": "aggregate",
+                    "storage_gb": metrics.get("total_storage_gb") or metrics.get("vector_storage_gb"),
+                    "reclaimable_gb": metrics.get("reclaimable_storage_gb"),
+                    "estimated_usd": metrics.get("estimated_reclaimable_storage_spend_usd"),
+                    "cost_basis": "estimated",
+                }
+            ]
         return self._envelope(
             view="storage",
             title="S3 and Vector Storage",
@@ -972,10 +1072,25 @@ class DashboardService:
                     else None,
                     basis="estimated",
                     label="Reclaimable GB (estimate)",
-                )
+                ),
+                CostAmount(
+                    amount_usd=float(metrics["vector_storage_gb"])
+                    if "vector_storage_gb" in metrics
+                    else None,
+                    basis="estimated",
+                    label="Vector storage GB",
+                ),
             ],
             missing=MissingDataBanner(state=str(summary["state"]), message=str(summary["summary"])),
-            notes=["Never classify unused objects from LastModified alone."],
+            details={
+                "overlap_findings": metrics.get("overlap_findings"),
+                "kb_storage_attribution_rows": metrics.get("kb_storage_attribution_rows"),
+                "labels": snap.labels if snap is not None else {},
+            },
+            notes=[
+                "Never classify unused objects from LastModified alone.",
+                "Storage USD withheld without verified Pricing/CUR rates.",
+            ],
         )
 
     def anomalies(self, filters: GlobalFilters, pagination: PaginationParams) -> DashboardEnvelope:

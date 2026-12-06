@@ -10,9 +10,16 @@ from aws_ops_daemon.aws.guards import ensure_read_only
 from aws_ops_daemon.aws.session import AwsSessionFactory, SessionTarget
 from aws_ops_daemon.config.models import AppConfig
 from aws_ops_daemon.inventory.concurrency import run_bounded
+from aws_ops_daemon.finops.pricing.catalog import PricingCatalog
+from aws_ops_daemon.prompts.models import NormalizedInvocationRecord
 from aws_ops_daemon.rag.api_catalog import validate_rag_api_catalog
+from aws_ops_daemon.rag.cost_attribution import (
+    build_kb_cost_attributions,
+    enrich_embedding_costs_with_pricing,
+)
 from aws_ops_daemon.rag.discovery import KnowledgeBaseDiscovery
 from aws_ops_daemon.rag.evaluation.runner import EvaluationRunner
+from aws_ops_daemon.rag.inference_correlation import correlate_kb_with_inference
 from aws_ops_daemon.rag.ingestion_analytics import analyze_ingestion
 from aws_ops_daemon.rag.models import (
     DataSourceProfile,
@@ -20,6 +27,7 @@ from aws_ops_daemon.rag.models import (
     EvaluationMetrics,
     IngestionAnalytics,
     IngestionJobRecord,
+    KnowledgeBaseCostAttribution,
     KnowledgeBaseProfile,
     RagAnalyticsSnapshot,
     RagCoverageReport,
@@ -33,7 +41,9 @@ from aws_ops_daemon.rag.repository import RagAnalyticsRepository, snapshot_state
 from aws_ops_daemon.rag.sources.cloudwatch import KnowledgeBaseMetricsCollector
 from aws_ops_daemon.rag.sources.logs import PassiveRetrievalEvent, PassiveRetrievalLogSource
 from aws_ops_daemon.rag.sources.traces import PassiveRetrievalTraceSource
+from aws_ops_daemon.rag.spend_drivers import identify_spend_drivers
 from aws_ops_daemon.schemas.common import MissingDataState
+from aws_ops_daemon.storage_opt.models import KnowledgeBaseStorageAttribution
 
 LOGGER = logging.getLogger("aws_ops_daemon.rag")
 
@@ -46,10 +56,12 @@ class RagAnalyticsService:
         config: AppConfig,
         session_factory: AwsSessionFactory | None = None,
         repository: RagAnalyticsRepository | None = None,
+        pricing_catalog: PricingCatalog | None = None,
     ) -> None:
         self._config = config
         self._session_factory = session_factory or AwsSessionFactory()
         self._repository = repository or RagAnalyticsRepository(config.storage.sqlite_path)
+        self._pricing_catalog = pricing_catalog
 
     def analyze(
         self,
@@ -57,6 +69,11 @@ class RagAnalyticsService:
         persist: bool = True,
         synthetic_events: list[PassiveRetrievalEvent] | None = None,
         provided_evaluations: list[EvaluationMetrics] | None = None,
+        prompt_records: list[NormalizedInvocationRecord] | None = None,
+        storage_attributions: list[KnowledgeBaseStorageAttribution] | None = None,
+        pricing_catalog: PricingCatalog | None = None,
+        generation_estimated_usd: float | None = None,
+        vector_utilization_by_kb: dict[str, float | None] | None = None,
     ) -> RagAnalyticsSnapshot:
         ensure_read_only(self._config)
         if not self._config.features.rag_optimization:
@@ -199,12 +216,50 @@ class RagAnalyticsService:
             ingestion_jobs,
             self._config.rag,
             embedding_model_by_kb=embedding_by_kb,
+            data_sources=data_sources,
         )
+        catalog = pricing_catalog if pricing_catalog is not None else self._pricing_catalog
+        if self._config.rag.attach_pricing_estimates:
+            embedding_costs = enrich_embedding_costs_with_pricing(
+                embedding_costs,
+                catalog,
+                default_region=self._config.aws.default_region,
+                knowledge_bases=knowledge_bases,
+            )
         retrieval_stats = analyze_passive_retrieval(
             retrieval_events,
             metric_aggregates,
             self._config.rag,
+            vector_utilization_by_kb=vector_utilization_by_kb,
         )
+        storage_map = {
+            row.knowledge_base_id: row for row in (storage_attributions or [])
+        }
+        attributions = build_kb_cost_attributions(
+            knowledge_bases=knowledge_bases,
+            data_sources=data_sources,
+            embedding_costs=embedding_costs,
+            retrieval_stats=retrieval_stats,
+            ingestion_analytics=ingestion_analytics,
+            storage_by_kb=storage_map,
+            pricing_catalog=catalog if self._config.rag.attach_pricing_estimates else None,
+            inference_model_id=self._config.rag.inference_model_id_for_context_cost,
+            default_region=self._config.aws.default_region,
+        )
+        spend_drivers = identify_spend_drivers(
+            attributions=attributions,
+            retrieval_stats=retrieval_stats,
+            ingestion_analytics=ingestion_analytics,
+            embedding_costs=embedding_costs,
+            settings=self._config.rag,
+            generation_estimated_usd=generation_estimated_usd,
+        )
+        correlations = []
+        if self._config.rag.correlate_with_prompt_analytics:
+            correlations = correlate_kb_with_inference(
+                retrieval_stats=retrieval_stats,
+                prompt_records=prompt_records,
+            )
         recommendations = generate_rag_recommendations(
             knowledge_bases=knowledge_bases,
             ingestion_analytics=ingestion_analytics,
@@ -212,6 +267,8 @@ class RagAnalyticsService:
             embedding_costs=embedding_costs,
             evaluations=evaluations,
             settings=self._config.rag,
+            attributions=attributions,
+            spend_drivers=spend_drivers,
         )
         coverage = _coverage(
             knowledge_bases=knowledge_bases,
@@ -230,6 +287,9 @@ class RagAnalyticsService:
             evaluations=evaluations,
             recommendations=recommendations,
             embedding_costs=embedding_costs,
+            attributions=attributions,
+            spend_drivers=spend_drivers,
+            correlations=correlations,
         )
         state = snapshot_state_from_parts(knowledge_bases=knowledge_bases, errors=errors)
         if not knowledge_bases and retrieval_events:
@@ -238,13 +298,27 @@ class RagAnalyticsService:
         summary = (
             f"RAG analytics snapshot with {len(knowledge_bases)} knowledge bases, "
             f"{len(data_sources)} data sources, {len(ingestion_jobs)} ingestion jobs, "
-            f"{len(retrieval_stats)} retrieval stat rows, {len(recommendations)} recommendations. "
+            f"{len(retrieval_stats)} retrieval stat rows, {len(attributions)} KB cost attributions, "
+            f"{len(spend_drivers)} spend drivers, {len(recommendations)} recommendations. "
             "Passive telemetry only; RetrieveAndGenerate and StartIngestionJob are never invoked."
         )
         if eval_skip:
             summary += f" Evaluation skipped: {eval_skip}."
         if errors:
             summary += f" Partial failures: {len(errors)}."
+
+        labels = {
+            "analysis_mode": "bedrock_kb_centric",
+            "mutations": "never",
+            "pricing_estimates": (
+                "attached"
+                if catalog is not None and self._config.rag.attach_pricing_estimates
+                else "skipped"
+            ),
+            "prompt_correlation": (
+                "enabled" if self._config.rag.correlate_with_prompt_analytics else "disabled"
+            ),
+        }
 
         snapshot = RagAnalyticsSnapshot(
             snapshot_id=str(uuid.uuid4()),
@@ -256,10 +330,14 @@ class RagAnalyticsService:
             ingestion_analytics=ingestion_analytics,
             embedding_costs=embedding_costs,
             retrieval_stats=retrieval_stats,
+            kb_cost_attributions=attributions,
+            spend_drivers=spend_drivers,
+            inference_correlations=correlations,
             evaluations=evaluations,
             recommendations=recommendations,
             coverage=coverage,
             metrics=metrics,
+            labels=labels,
             summary=summary,
             errors=errors,
         )
@@ -304,10 +382,29 @@ def _metrics(
     evaluations: list[EvaluationMetrics],
     recommendations: list[RagRecommendation],
     embedding_costs: list[EmbeddingCostEstimate],
+    attributions: list[KnowledgeBaseCostAttribution],
+    spend_drivers: list,
+    correlations: list,
 ) -> dict[str, float]:
     empty_rates = [s.empty_result_rate for s in retrieval_stats if s.empty_result_rate is not None]
     failure_rates = [s.failure_rate for s in retrieval_stats if s.failure_rate is not None]
-    return {
+    context_tokens = [
+        s.avg_rag_context_tokens for s in retrieval_stats if s.avg_rag_context_tokens is not None
+    ]
+    top_ks = [s.avg_top_k for s in retrieval_stats if s.avg_top_k is not None]
+    latencies = [
+        s.retrieval_latency_ms for s in retrieval_stats if s.retrieval_latency_ms is not None
+    ]
+    dup_rates = [
+        s.duplicate_chunk_rate for s in retrieval_stats if s.duplicate_chunk_rate is not None
+    ]
+    rag_usd = [
+        a.rag_context_estimated_usd
+        for a in attributions
+        if a.rag_context_estimated_usd is not None
+        and a.rag_context_cost_status == MissingDataState.AVAILABLE
+    ]
+    metrics: dict[str, float] = {
         "knowledge_bases": float(len(knowledge_bases)),
         "data_sources": float(len(data_sources)),
         "ingestion_jobs": float(len(ingestion_jobs)),
@@ -316,10 +413,44 @@ def _metrics(
         "evaluation_rows": float(len(evaluations)),
         "recommendation_count": float(len(recommendations)),
         "embedding_cost_rows": float(len(embedding_costs)),
+        "kb_cost_attribution_rows": float(len(attributions)),
+        "spend_driver_findings": float(len(spend_drivers)),
+        "inference_correlation_findings": float(len(correlations)),
         "avg_empty_result_rate": (sum(empty_rates) / len(empty_rates)) if empty_rates else 0.0,
+        "empty_retrieval_rate": (sum(empty_rates) / len(empty_rates)) if empty_rates else 0.0,
         "avg_retrieval_failure_rate": (
             (sum(failure_rates) / len(failure_rates)) if failure_rates else 0.0
         ),
         "total_documents_modified": float(sum(row.total_modified for row in ingestion_analytics)),
         "total_documents_failed": float(sum(row.total_failed for row in ingestion_analytics)),
+        "failed_ingestion_jobs": float(sum(row.failed_job_count for row in ingestion_analytics)),
+        "embedding_unit_proxy_total": float(
+            sum(c.estimated_units or 0.0 for c in embedding_costs)
+        ),
+        "estimated_ingestion_spend_usd": 0.0,  # withheld without verified embedding token rates
     }
+    if context_tokens:
+        metrics["avg_retrieved_context_tokens"] = sum(context_tokens) / len(context_tokens)
+    if top_ks:
+        metrics["avg_top_k"] = sum(top_ks) / len(top_ks)
+    if latencies:
+        metrics["avg_retrieval_latency_ms"] = sum(latencies) / len(latencies)
+    if dup_rates:
+        metrics["avg_duplicate_chunk_rate"] = sum(dup_rates) / len(dup_rates)
+    if rag_usd:
+        metrics["estimated_rag_context_spend_usd"] = float(sum(rag_usd))
+    # Prefer the KB with highest attributed RAG context spend or token volume.
+    if attributions:
+        ranked = sorted(
+            attributions,
+            key=lambda a: (
+                -(a.rag_context_estimated_usd or 0.0),
+                -(a.avg_rag_context_tokens or 0.0),
+            ),
+        )
+        metrics["top_knowledge_base_rank_score"] = float(
+            (ranked[0].rag_context_estimated_usd or ranked[0].avg_rag_context_tokens or 0.0)
+        )
+    projected = sum(float(r.projected_token_savings_high or 0) for r in recommendations)
+    metrics["projected_token_savings_high"] = projected
+    return metrics

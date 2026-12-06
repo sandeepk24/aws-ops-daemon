@@ -195,7 +195,12 @@ rag:
   retrieval_failure_rate_threshold: 0.05
   duplicate_chunk_rate_threshold: 0.2
   large_context_token_threshold: 4000
+  excessive_top_k_threshold: 15
   default_top_k_assumption: null
+  # Optional Bedrock model id used only for Pricing-API RAG-context USD estimates.
+  inference_model_id_for_context_cost: null
+  correlate_with_prompt_analytics: true
+  attach_pricing_estimates: true
   evaluation:
     enabled: false
     allow_retrieve: false

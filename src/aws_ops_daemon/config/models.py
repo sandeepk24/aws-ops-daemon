@@ -426,7 +426,12 @@ class RagSettings(BaseModel):
     retrieval_failure_rate_threshold: float = Field(default=0.05, ge=0.0, le=1.0)
     duplicate_chunk_rate_threshold: float = Field(default=0.2, ge=0.0, le=1.0)
     large_context_token_threshold: int = Field(default=4000, ge=1)
+    excessive_top_k_threshold: int = Field(default=15, ge=1, le=1000)
     default_top_k_assumption: int | None = None
+    # Optional model id used only to estimate RAG-context input-token USD via Pricing API.
+    inference_model_id_for_context_cost: str | None = None
+    correlate_with_prompt_analytics: bool = True
+    attach_pricing_estimates: bool = True
     evaluation: RagEvaluationSettings = Field(default_factory=RagEvaluationSettings)
 
 
