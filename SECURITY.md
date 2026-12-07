@@ -1,50 +1,80 @@
 # Security
 
-## Default Security Posture
+## Default security posture
 
-- `read_only` is enabled by default.
-- `allow_llm_invocations` is disabled by default.
-- Static AWS access keys are not supported in config files.
-- `config.yaml`, `.env`, and local databases are excluded from git.
+- `app.read_only: true` by default.
+- `app.allow_llm_invocations: false` by default — **platform operation requires zero Bedrock model invocations**.
+- Static AWS access keys are rejected in config validation and unsupported in models.
+- `config.yaml`, `.env`, and local SQLite databases are gitignored.
+- Recommendation engine forbids `auto_apply_remediations` and `claim_guaranteed_savings`.
 
-## AWS Authentication Model
+## AWS authentication model
 
-The application is designed to use the build host's AWS credential chain, including:
+Use the host credential chain only:
 
-- Environment-based credentials supplied outside repository config
-- Shared AWS config and credential profiles
-- EC2 or ECS task roles
-- STS `AssumeRole` into target accounts
+- EC2 / ECS / build-server instance profiles or task roles
+- Shared AWS config profiles supplied outside the repository
+- STS `AssumeRole` into per-account roles listed under `aws.accounts`
 
-## Inventory Discovery Safety
+Production `ai-lens` ops set `ops.require_host_iam_credentials: true`. Never embed `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in containers, reports, logs, cron, or CI variables.
 
-- Inventory discovery is read-only and blocked when `app.read_only` is false via `ensure_read_only`.
-- Discoverers call only APIs listed in `inventory/api_catalog.py`. That catalog is validated against installed botocore service models and rejects mutating operation names.
-- `ReadOnlyClientProxy` enforces the allowlist at call time.
-- Generate and review `policies/aws-ops-daemon-inventory-readonly.json` with `aws-ops-daemon generate-inventory-policy` before attaching roles in AWS accounts.
-- Associated S3 access is limited to `s3:GetBucketTagging` for buckets referenced by Knowledge Base data sources. Inventory does not list every bucket in an account.
-- Temporary STS credentials are refreshed before expiry; static keys are never stored in config.
-- Bedrock FinOps APIs are allowlisted in `finops/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-finops-readonly.json` before attaching roles.
-- Pricing rows without AWS Price List evidence are marked `MISSING`; the platform never invents token rates.
-- Latency / CloudWatch APIs are allowlisted in `latency/api_catalog.py` and validated against botocore. Generate `policies/aws-ops-daemon-latency-readonly.json` before attaching roles. Optional X-Ray span APIs remain disabled unless `latency.xray_spans_enabled` is true.
-- CloudWatch collection uses bounded windows and query/datapoint budgets to limit GetMetricData cost.
-- Prompt / invocation-log APIs are allowlisted in `prompts/api_catalog.py`. Generate `policies/aws-ops-daemon-prompts-readonly.json`. S3 reads are restricted to `prompts.approved_s3_destinations`.
-- Invocation-log HMAC keys come from `prompts.hmac_key_env_var` (environment), never static config credentials.
-- Raw prompts/responses are not persisted by default (`persist_raw_content: false`). Principal ARNs are replaced with keyed fingerprints; shared-role sessions are never used to infer end-user identity.
-- Prompt bodies are treated as untrusted data and must not appear in application logs.
-- The `bedrock-telemetry` SDK strips passwords, PII/PHI-like values, and raw emails from Bedrock `requestMetadata`, and pseudonymizes `user_id` before emission.
+## Least-privilege IAM
 
-## Write Safety
+Each lens registers APIs in `*/api_catalog.py`, validates them against installed botocore, and can emit JSON under `policies/`:
 
-Any future feature that performs a write operation must pass through an explicit feature gate and read-only guard. Lens collector stubs do not execute AWS operations. Inventory discovery never creates, updates, deletes, tags, or invokes models.
+| Generator CLI | Policy file |
+|---|---|
+| `generate-inventory-policy` | `policies/aws-ops-daemon-inventory-readonly.json` |
+| `generate-finops-policy` | `policies/aws-ops-daemon-finops-readonly.json` |
+| `generate-latency-policy` | `policies/aws-ops-daemon-latency-readonly.json` |
+| `generate-prompts-policy` | `policies/aws-ops-daemon-prompts-readonly.json` |
+| `generate-rag-policy` | `policies/aws-ops-daemon-rag-readonly.json` |
+| `generate-storage-policy` | `policies/aws-ops-daemon-storage-opt-readonly.json` |
+| `generate-agentops-policy` | `policies/aws-ops-daemon-agentops-readonly.json` |
 
-## Sensitive Data Handling
+Shared explicit Deny (`security/iam_denies.py`) includes Bedrock Invoke/Converse, RetrieveAndGenerate, agent invoke, ingestion start, and selected S3/Athena/CE mutations. RAG and storage policies add further Deny SIDs for ingest/generate and storage mutations.
 
-- Do not place account secrets or private data in repository config files.
-- Use `config.yaml` for non-secret operational settings only.
-- Prefer role assumption over long-lived credentials.
-- Keep collected artifacts and SQLite files local unless a future export layer is intentionally added.
+Inventory associated-S3 access is limited (e.g. tagging for KB-linked buckets) — inventory does not list every object in an account. Prompt S3 reads are restricted to `prompts.approved_s3_destinations`.
 
-## Logging
+## Dashboard authentication and RBAC
 
-Structured logging should avoid credential material, prompt bodies, and other high-risk payloads by default. Later collector implementations should redact request identifiers and user payloads as needed.
+When `api.auth_enabled: true`, load tokens from **`AWS_OPS_DAEMON_API_TOKENS`** (JSON array of `{username, token, role}`) — never from YAML.
+
+| Role | Access |
+|---|---|
+| `viewer` | Most GET dashboard/lens endpoints |
+| `analyst` | + exports and `POST /recommendations/evaluate` |
+| `prompt_reader` | + prompt analytics views |
+| `admin` | Full dashboard including prompts |
+
+Prompt analytics remains gated even when auth is disabled for local demos (anonymous role is not `admin`).
+
+## Invocation-log and prompt privacy
+
+- `persist_raw_content: false` by default.
+- HMAC fingerprints via `AWS_OPS_DAEMON_PROMPT_HMAC_KEY` (or `prompts.hmac_key_env_var`).
+- Shared assumed-role sessions are not used to infer end-user identity.
+- Prompt bodies are untrusted data and must not appear in application logs (`install_prompt_log_filter`).
+- `bedrock-telemetry` sanitizes passwords / PII-like values / emails from `requestMetadata` and pseudonymizes `user_id` before emission.
+
+## Write safety
+
+Collectors and inventory discovery never create, update, delete, tag, or invoke models. Any future write path must pass explicit feature gates and `ensure_read_only` / `ensure_llm_invocations_allowed` guards. Optimization outcomes record operator-supplied spend windows only — they do not apply remediations in AWS.
+
+## Pricing and cost integrity
+
+- Token USD estimates require AWS Price List evidence; otherwise rates are `MISSING`.
+- Actual totals come from CE/CUR only; invocation and AgentCore estimates stay labeled estimated.
+- Projected recommendation savings are ranges under exclusivity budgets — never guaranteed.
+
+## Collection cost exposure
+
+Read APIs (Cost Explorer, Athena, CloudWatch, Logs, S3, X-Ray) incur **AWS account charges** governed by AWS pricing. The platform limits exposure via `ops.budgets` and per-lens ceilings; it does not invent a fixed USD “collector fee.” Prefer Inventory/Storage Lens over full-bucket scans.
+
+## Logging and retention
+
+Structured logs must omit credentials and raw prompts. SQLite snapshots and reports under `ops.data_dir` are operator-managed; use `deploy/scripts/backup.sh` for backups. Synthetic `demo_mode` payloads are labeled and must stay separate from live data.
+
+## Related
+
+`SECURITY_AUDIT.md`, `README.md`, `docs/DEPLOYMENT.md`, `AGENTS.md`.

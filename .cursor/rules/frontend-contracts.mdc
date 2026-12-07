@@ -1,9 +1,11 @@
 ---
-description: Keep the frontend aligned with typed API contracts and placeholder-safe empty states.
+description: Keep the frontend aligned with typed API contracts and explicit data states.
 globs:
   - "frontend/src/**/*.{ts,tsx}"
 alwaysApply: true
 ---
 - Use shared API-facing TypeScript types for lens views where practical.
 - Render explicit empty, partial, missing, and error states instead of assuming data availability.
-- Keep frontend pages functional with mock or placeholder API data until backend collectors exist.
+- Keep Bedrock Cost Overview as the default landing route; place AgentCore, S3/vector, simulator, graph, and coverage under secondary navigation.
+- Keep pages functional with labeled synthetic demo payloads or live snapshot APIs; never mix demo provenance with live data.
+- Surface actual vs estimated vs projected vs missing cost bases explicitly in UI copy and badges.

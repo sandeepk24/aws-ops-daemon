@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inventory discovery, collectors, analytics, recommendations, API, CLI, and frontend layers.
+This repository hosts `aws-ops-daemon` (AWS AI Lens), a **Bedrock-first** AWS AI FinOps and optimization platform with modular inventory discovery, collectors, analytics, recommendations, API, CLI, and frontend layers. AgentCore, S3, and vector analytics remain secondary supporting lenses.
 
 ## Guardrails
 
@@ -10,7 +10,7 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Never add static AWS credential fields to config models or examples.
 - Prefer typed interfaces over dictionary-based data passing.
 - Preserve explicit missing-data states instead of implicit `None` fallbacks.
-- Keep Bedrock and other AI invocations behind explicit feature flags.
+- Keep Bedrock and other AI invocations behind explicit feature flags; **default operation requires zero Bedrock model invocations**.
 - Inventory API calls must be registered in `inventory/api_catalog.py` and validated against botocore before use.
 - FinOps API calls must be registered in `finops/api_catalog.py` and validated against botocore before use.
 - Latency / CloudWatch API calls must be registered in `latency/api_catalog.py` and validated against botocore before use.
@@ -29,12 +29,16 @@ This repository hosts `aws-ops-daemon`, an AWS AI Lens platform with modular inv
 - Application telemetry SDK changes belong in `packages/bedrock_telemetry` and must remain fail-open (never break caller retries/responses).
 - Dependency graph edges must declare `confirmed` vs `inferred` confidence.
 - Deterministic recommendation engine rules live in versioned YAML under `recommendations/rulesets/`; never claim guaranteed savings; never auto-apply remediations; overlapping findings must share exclusivity-group savings budgets.
+- Optimization outcomes (`recommendations/outcomes.py`) measure realized savings only from operator-captured baseline/post windows.
 - Dashboard API tokens belong in `AWS_OPS_DAEMON_API_TOKENS` (never YAML); prompt analytics is role-gated; synthetic demo responses must stay explicitly labeled and separate from live snapshot data.
+- Keep the React dashboard Bedrock-first (default landing = Bedrock Cost Overview); retain AgentCore/S3/vector under secondary navigation.
 - Production `ai-lens` ops use host IAM only; never embed static AWS credentials in containers, reports, logs, cron, or Bamboo variables; enforce budgets, single-writer locks, and checkpointed incremental collection.
+- Persist snapshots in **SQLite (WAL)** only — do not introduce DuckDB or a second OLAP store.
 
 ## Working Conventions
 
 - Add tests for new core logic and validation behavior.
-- Keep AWS-facing code behind service abstractions (`aws/`, `inventory/`).
+- Keep AWS-facing code behind service abstractions (`aws/`, lens packages).
 - Treat lens collector implementations as separate from inventory discovery.
-- Persist inventory as timestamped SQLite snapshots; never mutate AWS resources from this codebase.
+- Prefer documentation derived from source (CLI registrations, config models, routes) over aspirational prompts.
+- Never mutate AWS resources from this codebase.

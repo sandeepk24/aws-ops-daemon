@@ -7,3 +7,7 @@ alwaysApply: true
 - Keep AWS collection code out of analytics, recommendations, and API modules.
 - Favor typed Pydantic models, protocols, and repository interfaces over untyped dict flows.
 - Preserve read-only defaults and explicit feature flags for any operation that could write data or invoke an LLM.
+- Default platform operation must not invoke Bedrock models (`allow_llm_invocations` remains false unless explicitly enabled for gated evaluation paths).
+- Persist lens snapshots and optimization outcomes in SQLite (WAL); do not introduce DuckDB.
+- Recommendation findings must remain projected ranges only; never auto-apply remediations or claim guaranteed savings.
+- Dashboard and overview KPIs should treat Bedrock FinOps as the primary lens; AgentCore/storage stay supporting.

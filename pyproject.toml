@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "aws-ops-daemon"
 version = "0.1.0"
-description = "AWS AI Lens platform scaffold for FinOps, AgentOps, prompt analytics, RAG optimization, and latency analysis."
+description = "Bedrock-first AWS AI FinOps and optimization platform (AI Lens) with read-only collectors, SQLite analytics, and developer remediations."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

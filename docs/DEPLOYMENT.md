@@ -1,6 +1,8 @@
 # AWS AI Lens — Production Deployment
 
-This guide covers installing and operating AI Lens on an **existing Linux build server** with host IAM credentials (instance profile / role). Static AWS access keys must never be embedded in config, containers, reports, or logs.
+This guide covers installing and operating the **Bedrock-first** AWS AI Lens platform (`aws-ops-daemon` / `ai-lens`) on an **existing Linux build server** with host IAM credentials (instance profile / role). Static AWS access keys must never be embedded in config, containers, reports, or logs.
+
+Default posture: `app.read_only: true`, `app.allow_llm_invocations: false` (zero Bedrock model invocations for collection/analysis). Persistence is SQLite (WAL), not DuckDB. Remediations are never auto-applied.
 
 ## Prerequisites
 
@@ -50,6 +52,9 @@ Compose mounts `config.yaml` read-only and a named volume for `/data`. The image
 | `finops.cur_athena.max_queries_per_run` | Athena workgroup query budget |
 | `latency.max_metric_queries_per_run` | CloudWatch GetMetricData budget |
 | `api.auth_enabled` | Dashboard tokens via `AWS_OPS_DAEMON_API_TOKENS` env only |
+| `api.demo_mode` | Must be `false` in production; demo payloads are synthetic-only |
+| `prompts.hmac_key_env_var` | Set matching env (default `AWS_OPS_DAEMON_PROMPT_HMAC_KEY`) for prompt fingerprints |
+| Dashboard | Lands on Bedrock Cost Overview; AgentCore/S3 under secondary nav |
 
 ## CLI (`ai-lens`)
 
@@ -132,10 +137,16 @@ Restore by extracting into `ops.data_dir` / volume and verifying with `ai-lens d
 - Dashboard `demo_mode` must be **false** in production
 - Never mount long-lived `~/.aws/credentials` into containers unless using short-lived, rotated session files managed outside git
 
+## Collection cost controls
+
+`ai-lens collect` incurs AWS API charges (Cost Explorer, Athena when CUR is enabled, CloudWatch, Logs, optional X-Ray/S3). The platform does **not** publish a fixed USD cost per run. Bound exposure with `ops.budgets`, per-lens `max_*_per_run` settings, shorter lookbacks, and by leaving optional Retrieve/X-Ray/full-bucket listing disabled.
+
 ## Security checklist
 
 - [ ] No static keys in `config.yaml` / Compose env / Bamboo vars
 - [ ] Host IAM role least-privilege aligned with generated `policies/*-readonly.json`
 - [ ] `app.read_only: true`, `allow_llm_invocations: false`
 - [ ] Dashboard auth enabled with tokens from a secret store
+- [ ] Prompt HMAC key set when prompt analytics is enabled
+- [ ] `api.demo_mode: false` in production
 - [ ] Reports/logs reviewed for accidental secret leakage (sanitizer is defense in depth)

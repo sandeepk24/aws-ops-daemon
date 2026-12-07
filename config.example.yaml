@@ -53,6 +53,7 @@ finops:
     - MONTHLY
   cost_allocation_tag_keys:
     - Application
+    - application
     - Environment
     - Team
   group_by_dimensions:
@@ -126,6 +127,10 @@ latency:
     - KnowledgeBaseInvocations
     - ConcurrentInvocations
     - InvocationQuotaUtilization
+    - GetTokenUsage
+    - ModelInvocationThrottles
+    - ModelInvocationClientErrors
+    - ModelInvocationServerErrors
   max_query_window_hours: 24
   max_metric_queries_per_run: 120
   max_datapoints_per_run: 20000
@@ -160,6 +165,8 @@ prompts:
   persist_raw_content: false
   # Metadata-only by default. Redacted previews require explicit authorization.
   allow_content_inspection: false
+  # When false, missing HMAC env var is a hard error (recommended for production).
+  allow_insecure_hmac_fallback: false
   hmac_key_env_var: AWS_OPS_DAEMON_PROMPT_HMAC_KEY
   fingerprint_prefix_chars: 512
   expensive_prompt_top_n: 25
@@ -297,6 +304,8 @@ ops:
   lock_stale_seconds: 7200
   fail_open_on_partial: true
   require_host_iam_credentials: true
+  # When true, AssumeRole targets must supply external_id in aws.accounts.
+  require_external_id_on_assume_role: false
   daily_anomaly_report_hour_utc: 6
   weekly_optimization_weekday_utc: 0
   frequencies:

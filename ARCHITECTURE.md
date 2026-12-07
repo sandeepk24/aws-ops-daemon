@@ -2,182 +2,130 @@
 
 ## Overview
 
-`aws-ops-daemon` separates concerns into independently testable modules:
+`aws-ops-daemon` (AWS AI Lens) is a **Bedrock-first** FinOps and optimization platform. Concerns are separated into independently testable modules:
 
-- `config`: YAML-backed application configuration and validation
-- `aws`: session creation, role assumption, and read-only safety boundaries
-- `collectors`: interfaces and registries for data acquisition
-- `analytics`: engines that derive metrics from collected datasets
-- `recommendations`: rules that emit action guidance from analytics outputs
-- `db`: persistence models and repository contracts
-- `api`: FastAPI application surface
-- `cli`: operational entrypoints
-- `frontend`: React and TypeScript dashboard
-- `packages/bedrock_telemetry`: lightweight application-side Bedrock telemetry SDK
+| Module | Responsibility |
+|---|---|
+| `config` | YAML-backed `AppConfig` validation (`extra="forbid"`; no static credential fields) |
+| `aws` | Sessions, STS AssumeRole, read-only / LLM guards |
+| `collectors` | Lens data acquisition against allowlisted APIs |
+| `inventory` / `finops` / `prompts` / `latency` / `rag` / `storage_opt` / `agentops` | Domain collectors + repositories |
+| `analytics` | Cross-cutting joins (e.g., model cost × latency) |
+| `recommendations` | Deterministic YAML engine, simulator, optimization outcomes |
+| `db` | SQLite WAL helpers (`connect_sqlite`, `write_transaction`, `executemany_batched`) |
+| `api` | FastAPI health/lens summaries + `/api/v1` dashboard |
+| `cli` | `aws-ops-daemon` and production `ai-lens` entrypoints |
+| `ops` | Single-writer lock, checkpoints, budgets, published reports |
+| `frontend` | React + TypeScript Bedrock-first dashboard |
+| `packages/bedrock_telemetry` | Fail-open application-side `requestMetadata` / OTel helpers |
 
-## Execution Model
+**Persistence:** SQLite only (not DuckDB).
 
-1. Load and validate `config.yaml`.
-2. Build an application container with typed dependencies.
-3. Resolve AWS account and region targets from config.
-4. Invoke collectors in incremental mode.
-5. Persist normalized snapshots and derived metrics.
-6. Run recommendation rules against analytics outputs.
-7. Expose health, config status, and lens data through the API and frontend.
+## Execution model
 
-## Lens Domains
+```mermaid
+sequenceDiagram
+  participant Op as Operator / cron
+  participant CLI as ai-lens / aws-ops-daemon
+  participant Lock as SingleWriterLock
+  participant Col as Collectors
+  participant AWS as AWS APIs
+  participant DB as SQLite
+  participant Eng as Recommendation engine
+  participant API as FastAPI
+  participant UI as Dashboard
+  Op->>CLI: collect / analyze
+  CLI->>Lock: acquire
+  CLI->>Col: due lenses
+  Col->>AWS: read-only allowlisted calls
+  Col->>DB: snapshot write (short txn)
+  CLI->>Lock: release
+  Op->>CLI: recommend / report
+  CLI->>Eng: evaluate metrics
+  Eng->>DB: optional outcomes seed
+  Op->>API: serve
+  UI->>API: /api/v1/dashboard/*
+  API->>DB: read snapshots
+```
 
-### Bedrock FinOps
+1. Load and validate `config.yaml` (reject static AWS key fields).
+2. Build `ApplicationContainer` with typed dependencies.
+3. Resolve enabled accounts/regions; AssumeRole as configured.
+4. Collect incrementally under budgets and (for `ai-lens collect`) a single-writer lock.
+5. Persist timestamped snapshots + metrics in SQLite.
+6. Evaluate YAML recommendations (projected savings only).
+7. Serve API / dashboard; demo mode returns separately labeled synthetic payloads.
 
-Implemented in the `finops` package:
+## Lens domains
 
-- Cost Explorer and optional CUR / CUR 2.0 Athena sources
-- Versioned AWS Price List catalog (`pricing:GetProducts`) — missing rates stay `MISSING` (never invented)
-- Category split: inference, embedding, reranking, guardrails, provisioned throughput, AgentCore, vector storage, S3, observability
-- Cost bases: `actual`, `estimated`, `allocated`, `unattributed`
-- Dedup rule: CUR > Cost Explorer for actuals; invocation/AgentCore estimates never enter actual totals
-- Reconciliation, anomaly detection, monthly forecasts, cost/successful-request, historical trends
-- CLI: `analyze-finops`, `generate-finops-policy`; API: `GET /finops/latest`
+### Inventory — Implemented
 
-### AgentOps
+Multi-account discovery of Bedrock models, inference profiles, provisioned throughput, Agents, AgentCore runtimes/gateways/memories, Knowledge Bases, vector backends, associated tags, and invocation-logging configuration. Builds a dependency graph with **confirmed** vs **inferred** edges. CLI: `discover-inventory` / `ai-lens discover`.
 
-Implemented in the `agentops` package:
+### Bedrock FinOps — Implemented
 
-- AgentCore observability insights, X-Ray traces, and application/OTel logs
-- Reconstructs parent-child execution graphs; incomplete traces are marked and never fabricated
-- Detects excessive model calls, repeated tools, loops, retries, planner/supervisor overhead, multi-agent chatter, sequential independent work, large tool results, failed token spend, long sessions
-- Estimates cost/tokens per execution and critical-path latency (estimates excluded from FinOps actuals)
-- Emits Mermaid waterfalls and dependency graphs
-- Recommends deterministic workflows, bounded iterations, selective tools, safe parallelism, and state compression
-- CLI: `analyze-agentops`, `generate-agentops-policy`; API: `GET /agentops/latest`
+Cost Explorer and optional CUR / CUR 2.0 Athena; AWS Price List catalog (never invent rates). Cost bases: `actual`, `estimated`, `allocated`, `unattributed`. CUR > CE for actuals; invocation/AgentCore estimates excluded from actual totals. Anomalies, forecasts, dimensional/tier/growth metrics. CLI: `analyze-finops`. API: `GET /finops/latest`.
 
-### Prompt Analytics
+### Prompt analytics — Implemented (attribution Partial without telemetry)
 
-Implemented in the `prompts` package as secure Bedrock invocation-log analytics:
+CloudWatch Logs / approved S3 invocation logs. Expensive prompts/users/apps, duplicates, context bloat, cache metrics, component token estimates, pricing-backed USD estimates. Raw content off by default. Requires HMAC env key. API gated: `GET /prompts/latest`, `/api/v1/dashboard/prompts`.
 
-- CloudWatch Logs and **approved** S3 invocation-log destinations only
-- Parsers for Converse, ConverseStream, InvokeModel, InvokeModelWithResponseStream with model-specific adapters
-- Extracts request ID, model ID, timestamp, IAM principal fingerprint, metadata, tokens, cache tokens, latency
-- Keyed HMAC fingerprints for repeated prompts / prefixes and pseudonymous attribution
-- Never infers individual users from shared IAM role sessions; raw principal ARNs are not persisted
-- Raw prompts/responses are not persisted by default; application logs block raw payload dumps
-- Prompt content is treated as untrusted data (opaque `UntrustedText`), never as executable instructions
-- Analytics: expensive templates, top spenders, system/history growth, duplicates, tool/RAG/output bloat, cost/latency distributions, coverage gaps
-- Reusable SQL library over redacted fingerprint tables
-- CLI: `analyze-prompts`, `generate-prompts-policy`; API: `GET /prompts/latest`
+### Latency analysis — Implemented
 
-### RAG Optimization
+CloudWatch discovery-first collection; window P50/P95/P99; refuses averaged global percentiles. Optional X-Ray (`latency.xray_spans_enabled`, default false). CLI: `analyze-latency`.
 
-Implemented in the `rag` package: Knowledge Base discovery, passive retrieval analytics, optional evaluation, and ingestion/churn indicators. CLI: `analyze-rag`; API: `GET /rag/latest`.
+### RAG / Knowledge Bases — Implemented
 
-### Deterministic Recommendation Engine
+KB discovery, ingestion/churn, passive retrieval stats, embedding/RAG-context estimates, spend drivers, optional evaluation Retrieve behind flags. **RetrieveAndGenerate never used.** CLI: `analyze-rag`.
 
-Implemented in `recommendations/engine` with versioned YAML rulesets (`recommendations/rulesets/v1/default.yaml`):
+### Storage optimization — Implemented
 
-- Twelve anti-pattern rules (prompt tokens, outputs, prefixes, cache, model selection, agent iterations, tool repeats, RAG context, retries, ingestion churn, vector DB size, storage inefficiencies)
-- Developer-ready findings: ID, severity, account/environment/resource, **affected application/model**, observed evidence, period, root-cause hypothesis, current estimated cost, projected savings range, confidence, effort, **latency impact**, quality/security risks, remediation steps, **code/config changes**, validation, rollback
-- Exclusivity groups + conservative factor prevent overlapping findings from double-counting savings
-- What-if simulator for model substitution, input/output token reduction, prompt caching, reduced agent invocations, and RAG context reduction
-- Ranked by allocated financial impact, confidence, implementation effort, and operational risk
-- `recommendations/outcomes.py`: before/after optimization tracking (planned → baseline → measured); realized savings only from operator-captured spend windows
-- Never claims guaranteed savings; never auto-applies remediations; never mutates AWS resources
-- CLI: `recommend`; API: `GET /recommendations/ruleset`, `POST /recommendations/evaluate`; dashboard: `/dashboard/recommendations`, `/dashboard/optimization-tracking`
+S3 Inventory / Storage Lens preferred; vector backend profiles; reclaimable estimates; dependency validation before delete/archive **recommendations**. Never mutates AWS. CLI: `analyze-storage`.
 
-### Latency Analysis
+### AgentOps — Implemented
 
-Implemented in the `latency` package:
+X-Ray / logs / AgentCore insights → execution graphs; incomplete traces marked; estimated costs only. CLI: `analyze-agentops`.
 
-- CloudWatch `ListMetrics` discovery for AWS/Bedrock, AgentCore, and Knowledge Base namespaces (candidates only; presence is never assumed)
-- Collects invocation counts, input/output/cache tokens, invocation latency, TTFT, throttles, client/server errors, and quota utilization when published
-- Window-scoped P50/P95/P99 via CloudWatch ExtendedStatistics — never averages series percentiles into a fake global percentile
-- Throughput, error-rate, throttle-rate, and output tokens/sec (when compatible telemetry exists)
-- Correlations vs prompt size, output size, model choice, time windows, and throttling
-- Optional X-Ray span classification into model / retrieval / tool / orchestration / application latency
-- Bounded query windows, incremental watermarks, and GetMetricData query/datapoint budgets
-- Model- and application-level bottleneck findings with supporting evidence
-- CLI: `analyze-latency`, `generate-latency-policy`; API: `GET /latency/latest`
+### Deterministic recommendation engine — Implemented
 
-## Application Telemetry SDK
-
-`packages/bedrock_telemetry` is an installable SDK for existing Bedrock apps (Boto3,
-Strands Agents, FastAPI, ECS/EKS, AgentCore):
-
-- Optional wrappers/hooks attach sanitized Bedrock `requestMetadata`
-  (`app_id`, `environment`, `agent_id`, `tenant_id`, pseudonymous `user_id`,
-  `session_id`, `trace_id`, `prompt_template_id`, `prompt_version`)
-- OpenTelemetry spans for model calls, retrieval, tools, retries, and agent executions
-- Captures tokens, cache tokens, latency, success, and prompt-component size estimates
-- Never emits raw identities / passwords / PII / PHI in metadata
-- Does not change response content or retry semantics; telemetry is fail-open
-- Supports streaming and non-streaming invocations
-
-See `packages/bedrock_telemetry/README.md` and `examples/`.
+Ruleset: `recommendations/rulesets/v1/default.yaml` (12 rules). Findings include evidence, application/model, root cause, spend, savings range, code/config changes, latency impact, risks, validation/rollback. Exclusivity groups + `conservative_factor`. Simulator scenarios for model/token/cache/agent/RAG what-ifs. Outcomes: `recommendations/outcomes.py` (`PLANNED` → `BASELINE_CAPTURED` → `MEASURED`). Never auto-applies; never claims guaranteed savings.
 
 ## Dashboard API and UI
 
-FastAPI mounts `/api/v1/*` dashboard routes (auth, filters, Bedrock-primary and secondary lens views, cost drill-down, optimization tracking, exports). The React TypeScript frontend lands on **Bedrock Cost Overview** by default; AgentCore, S3/vector, simulator, graph, and coverage sit under secondary navigation. Cross-lens metrics merge feeds overview KPIs (total Bedrock spend, token spend, cache hit rate, latency P95, RAG spend, anomaly counts, allocated optimization opportunities). Drill-down levels: month, model, application, user, template, agent, invocation. The UI consumes these APIs only — no hardcoded lens metrics. `api.demo_mode` / `demo=true` returns separately labeled synthetic payloads. Bearer tokens come from `AWS_OPS_DAEMON_API_TOKENS` (never YAML). Prompt analytics is role-gated.
+FastAPI mounts:
 
-### SQLite persistence
+- Health / config / per-lens `/*/latest`
+- `GET|POST /recommendations/*`
+- `/api/v1/*` dashboard (overview, models, applications, users, prompts, agents, latency, rag, storage, anomalies, recommendations, optimization-tracking, simulator, graph, coverage, drilldown, export)
 
-Lens snapshots and optimization outcomes persist in SQLite (not DuckDB). Connections enable WAL, `busy_timeout`, `synchronous=NORMAL`, and `wal_autocheckpoint`. Writers prefer `write_transaction` (short `BEGIN IMMEDIATE`) and `executemany_batched` for bulk inserts. Ops single-writer locks remain the concurrency control for collection/publish cycles.
+React UI lands on **Bedrock Cost Overview**. AgentCore, S3/vector, simulator, graph, and coverage are secondary navigation. Cross-lens metrics merge feeds overview KPIs. Drill-down: month → model → application → user → invocation (plus template/agent). Auth: Bearer tokens from `AWS_OPS_DAEMON_API_TOKENS` when `api.auth_enabled`. Prompt analytics role-gated.
 
-## Data Boundaries
+## SQLite persistence
 
-- Collectors own source-specific acquisition contracts.
-- Analytics engines consume normalized records rather than raw boto3 responses.
-- Recommendation rules never invoke AWS APIs directly.
-- The API layer reads service outputs and repository abstractions only.
-- The telemetry SDK is application-side instrumentation; the daemon remains read-only.
+Connections set `journal_mode=WAL`, `busy_timeout=30000`, `foreign_keys=ON`, `synchronous=NORMAL`, `wal_autocheckpoint=1000`. Writers use short `BEGIN IMMEDIATE` transactions and batched `executemany`. Ops single-writer lock remains the collect/publish concurrency control.
 
-## Inventory Discovery
+## Application telemetry SDK
 
-The `inventory` package performs **read-only** multi-account / multi-region discovery:
+`packages/bedrock_telemetry` attaches sanitized Bedrock `requestMetadata` and optional OTel spans without changing caller responses or retries (fail-open). Required for high-quality prompt/user/template attribution.
 
-1. Resolve enabled account/region targets from config.
-2. Assume each role with STS using the host credential chain (no static keys).
-3. Discover Bedrock models, inference profiles, provisioned throughput, agents, AgentCore resources, Knowledge Bases, vector stores, associated S3 prefixes, invocation logging, tags, and model capabilities.
-4. Build a dependency graph that labels every edge as `confirmed` (API-backed) or `inferred` (heuristic, e.g. shared `Application` tags).
-5. Persist a timestamped snapshot to SQLite (`inventory_snapshots`, `inventory_resources`, `inventory_edges`, `inventory_target_results`).
+## Data boundaries
 
-Operational controls:
+- Collectors own AWS acquisition contracts (API catalogs + botocore validation).
+- Analytics consume normalized records, not raw boto3 responses.
+- Recommendation rules never invoke AWS APIs.
+- API layer reads repositories only.
+- Default: **zero Bedrock model invocations** for platform operation.
 
-- Pagination via botocore paginators / `nextToken`
-- Bounded concurrency from `aws.collection.max_parallel_*`
-- Adaptive retries on inventory clients
-- Credential refresh before STS session expiry
-- Regional availability detection (`available`, `unavailable`, `access_denied`, `unknown`)
-- Partial-failure envelopes using `MissingDataState`
+## Safety invariants
 
-CLI:
+- Read-only collectors; explicit denies for Invoke/Converse/RetrieveAndGenerate/mutations.
+- No static credentials in config.
+- No invented Bedrock prices.
+- No double-counting CE/CUR with estimates in actual totals.
+- No fabricated spans or averaged global percentiles.
+- No raw prompt persistence by default.
+- No auto-applied remediations.
 
-- `aws-ops-daemon discover-inventory --config config.yaml`
-- `aws-ops-daemon generate-inventory-policy --config config.yaml`
+## Related docs
 
-Least-privilege IAM policy is generated from the validated API catalog in `inventory/api_catalog.py` and checked against installed botocore service models. Mutating APIs are rejected.
-
-## AWS Service Expectations
-
-Read-oriented integrations:
-
-- Amazon Bedrock / Bedrock Agent / AgentCore control-plane inventory
-- OpenSearch Serverless and S3 Vectors metadata for RAG stores
-- Associated S3 bucket/prefix references from Knowledge Base data sources
-- Amazon CloudWatch metrics (latency collector; ListMetrics / GetMetricData)
-- Optional AWS X-Ray traces for span latency classification
-- AWS Cost Explorer / Pricing / Athena CUR (FinOps collector)
-- AWS CloudTrail audit events (future)
-- AWS STS role assumption
-
-## Verified boto3 Service Models (inventory allowlist)
-
-Inventory discovery validates and uses these installed botocore services/operations (non-exhaustive labels):
-
-- `sts`: `AssumeRole`, `GetCallerIdentity`
-- `bedrock`: `ListFoundationModels`, `ListCustomModels`, `ListInferenceProfiles`, `GetInferenceProfile`, `ListProvisionedModelThroughputs`, `GetModelInvocationLoggingConfiguration`, `ListTagsForResource`
-- `bedrock-agent`: `ListAgents`, `GetAgent`, `ListAgentAliases`, `ListAgentVersions`, `ListAgentKnowledgeBases`, `ListKnowledgeBases`, `GetKnowledgeBase`, `ListDataSources`, `GetDataSource`, `ListTagsForResource`
-- `bedrock-agentcore-control`: `ListAgentRuntimes`, `GetAgentRuntime`, `ListGateways`, `GetGateway`, `ListMemories`, `GetMemory`, `ListTagsForResource`
-- `opensearchserverless`: `ListCollections`, `BatchGetCollection`, `ListTagsForResource`
-- `s3vectors`: `ListVectorBuckets`
-- `s3`: `GetBucketTagging` (only for buckets referenced by Knowledge Base data sources)
-
-Bedrock FinOps, AgentOps, latency analysis, prompt analytics, RAG optimization, and storage optimization collectors are implemented and must not perform writes or LLM invocations by default. RAG analytics never calls `StartIngestionJob` or `RetrieveAndGenerate`; `Retrieve` is evaluation-only behind explicit config gates. Storage optimization prefers S3 Inventory and Storage Lens over full-bucket scans, never classifies unused objects from LastModified alone, validates dependencies before delete/archive recommendations, and never modifies AWS resources.
+`README.md`, `SECURITY.md`, `AGENTS.md`, `docs/DEPLOYMENT.md`, `CHANGELOG.md`.
