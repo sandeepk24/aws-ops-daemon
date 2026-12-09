@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { fetchDashboardView } from "../api/client";
 import { useAuth } from "../state/AuthContext";
@@ -30,8 +30,9 @@ export function DashboardView({
   enableDrilldown = false,
   showRemediationDetails = false,
 }: DashboardViewProps): JSX.Element {
-  const { filters } = useFilters();
+  const { filters, setFilters } = useFilters();
   const { me } = useAuth();
+  const navigate = useNavigate();
   const [data, setData] = useState<DashboardEnvelope | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,7 +80,34 @@ export function DashboardView({
       </div>
 
       {loading ? <p className="muted">Loading from API…</p> : null}
-      {error ? <div className="error-banner">{error}</div> : null}
+
+      {error ? (
+        <div className="error-banner">
+          <strong>Could not load this view.</strong>
+          <div>{error}</div>
+          <p className="muted" style={{ margin: "0.5rem 0 0" }}>
+            Start the API (`aws-ops-daemon serve` or `ai-lens serve`) and keep Vite proxied to
+            port 8080. If you have no live snapshots yet, enable synthetic demo mode.
+          </p>
+          <div className="error-actions">
+            {!filters.demo ? (
+              <button type="button" onClick={() => setFilters({ demo: true })}>
+                Enable synthetic demo mode
+              </button>
+            ) : null}
+            <button type="button" onClick={() => window.location.reload()}>
+              Retry
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {!loading && !error && !data ? (
+        <div className="empty-card">
+          No payload returned for this view. Try enabling synthetic demo mode or collecting live
+          snapshots.
+        </div>
+      ) : null}
 
       {data ? (
         <>
@@ -94,12 +122,19 @@ export function DashboardView({
           {data.missing ? (
             <div className={`state-banner state-${data.missing.state.toLowerCase()}`}>
               <strong>{data.missing.state}</strong> — {data.missing.message}
+              {data.missing.state === "MISSING" && !filters.demo ? (
+                <div className="error-actions">
+                  <button type="button" onClick={() => setFilters({ demo: true })}>
+                    Show labeled demo data
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           <div className="kpi-grid">
-            {data.kpis.map((kpi) => (
-              <div key={kpi.label} className="kpi-card">
+            {data.kpis.map((kpi, idx) => (
+              <div key={`${kpi.label}-${idx}`} className="kpi-card">
                 <div className="kpi-label">{kpi.label}</div>
                 <div className="kpi-value">{formatUsd(kpi.amount_usd)}</div>
                 <CostBadge basis={kpi.basis} />
@@ -162,8 +197,9 @@ export function DashboardView({
               <ul>
                 {data.comparisons.map((row, idx) => (
                   <li key={idx}>
-                    {String(row.label ?? "comparison")}: actual {formatUsd(numberOrNull(row.actual_usd))}{" "}
-                    vs estimated {formatUsd(numberOrNull(row.estimated_usd))}
+                    {String(row.label ?? "comparison")}: actual{" "}
+                    {formatUsd(numberOrNull(row.actual_usd))} vs estimated{" "}
+                    {formatUsd(numberOrNull(row.estimated_usd))}
                   </li>
                 ))}
               </ul>
@@ -214,7 +250,7 @@ export function DashboardView({
                               ? "model"
                               : null;
                         if (next) {
-                          window.location.assign(
+                          navigate(
                             `/drilldown?level=${encodeURIComponent(next)}&parent_id=${encodeURIComponent(String(row.id ?? row.label ?? row.anomaly_id ?? ""))}`,
                           );
                         }

@@ -28,7 +28,14 @@ function authHeaders(): HeadersInit {
 }
 
 async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json", ...authHeaders() } });
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { Accept: "application/json", ...authHeaders() } });
+  } catch {
+    throw new Error(
+      `Network error calling ${path}. Is the API running on http://127.0.0.1:8080 with Vite proxy?`,
+    );
+  }
   if (!response.ok) {
     const detail = await response.text();
     throw new Error(`${response.status}: ${detail || response.statusText}`);

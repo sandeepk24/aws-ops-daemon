@@ -39,7 +39,8 @@ export function App(): JSX.Element {
             <p>
               Bedrock-first FinOps: spend, tokens, cache, latency, RAG, anomalies, and
               developer-ready remediations — with AgentCore, S3, and vector analytics under
-              secondary navigation.
+              secondary navigation. Enable <strong>Synthetic demo mode</strong> below if the API
+              has no live snapshots yet.
             </p>
           </header>
           <AuthBar />

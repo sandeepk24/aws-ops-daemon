@@ -1,7 +1,9 @@
 import { useAuth } from "../state/AuthContext";
+import { useFilters } from "../state/FiltersContext";
 
 export function AuthBar(): JSX.Element {
-  const { token, me, error, setToken } = useAuth();
+  const { token, me, error, setToken, refresh } = useAuth();
+  const { setFilters } = useFilters();
 
   return (
     <section className="auth-bar">
@@ -20,12 +22,25 @@ export function AuthBar(): JSX.Element {
             Signed in as <strong>{me.username}</strong> · role <code>{me.role}</code>
             {me.auth_enabled ? "" : " · auth disabled (dev)"}
             {me.prompt_analytics_allowed ? "" : " · prompts restricted"}
+            {me.demo_mode_configured ? " · server demo_mode on" : ""}
           </span>
         ) : (
-          <span className="muted">Not authenticated</span>
+          <span className="muted">Waiting for API auth profile…</span>
         )}
-        {error ? <span className="error-text"> {error}</span> : null}
       </div>
+      {error ? (
+        <div className="connection-banner">
+          <strong>API unreachable or auth failed.</strong> {error}
+          <div className="error-actions">
+            <button type="button" onClick={() => void refresh()}>
+              Retry connection
+            </button>
+            <button type="button" onClick={() => setFilters({ demo: true })}>
+              Enable synthetic demo mode
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

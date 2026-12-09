@@ -18,7 +18,9 @@ const DEFAULT_FILTERS: GlobalFilterState = {
   user_fingerprint: "",
   start_date: "",
   end_date: "",
-  demo: false,
+  // Default on so tabs render labeled synthetic data before live snapshots exist.
+  // Turn off (or set api.demo_mode false and uncheck) for live-only views.
+  demo: true,
   page: 1,
   page_size: 25,
   sort_by: "amount_usd",

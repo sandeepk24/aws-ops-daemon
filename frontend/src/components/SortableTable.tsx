@@ -22,19 +22,22 @@ export function SortableTable({ table, onRowClick }: SortableTableProps): JSX.El
       <table>
         <thead>
           <tr>
-            {table.columns.map((col) => (
-              <th key={col.key}>
-                <button
-                  type="button"
-                  className="sort-btn"
-                  disabled={!col.sortable}
-                  onClick={() => toggleSort(col.key, col.sortable)}
-                >
-                  {col.label}
-                  {table.sort_by === col.key ? (table.sort_dir === "asc" ? " ↑" : " ↓") : ""}
-                </button>
-              </th>
-            ))}
+            {table.columns.map((col) => {
+              const sortable = col.sortable !== false;
+              return (
+                <th key={col.key}>
+                  <button
+                    type="button"
+                    className="sort-btn"
+                    disabled={!sortable}
+                    onClick={() => toggleSort(col.key, sortable)}
+                  >
+                    {col.label}
+                    {table.sort_by === col.key ? (table.sort_dir === "asc" ? " ↑" : " ↓") : ""}
+                  </button>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
