@@ -6,6 +6,10 @@
 
 Default operation performs **zero Bedrock model invocations** (`app.allow_llm_invocations: false`). Remediations are **never auto-applied**. Projected savings are **never guaranteed**. Persistence is **SQLite (WAL)** — not DuckDB.
 
+![AWS AI Lens Bedrock Cost Overview dashboard](docs/images/dashboard-overview.png)
+
+*Bedrock Cost Overview (synthetic demo mode): primary/secondary navigation, filters, labeled demo banners, and KPI cards for actual / estimated / projected spend.*
+
 | Status | Meaning |
 |---|---|
 | **Implemented** | Collectors, analytics, API/dashboard views, and tests exist in this repository |
